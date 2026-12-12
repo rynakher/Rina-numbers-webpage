@@ -8581,17 +8581,25 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     return ['year','month','day'].map((type) => parts.find((part) => part.type === type).value).join('-');
   }
 
+  // Salary comes on the 28th; when that is a Saturday or Sunday it comes on
+  // the Friday before. A different day can be set per browser.
   function paydaySetting() {
     const saved = Number(dailyStore.get(DAILY_PAYDAY_KEY));
     if (Number.isInteger(saved) && saved >= 1 && saved <= 31) return {day:saved, source:'set'};
-    const dates = (data.transactions || []).filter((record) => !record.deleted && record.type === 'income' && record.linkType === 'payslip').map((record) => record.date).sort();
-    if (dates.length) return {day:Number(dates.at(-1).slice(8, 10)), source:'recorded'};
-    return {day:25, source:'default'};
+    return {day:28, source:'default'};
+  }
+
+  function paydayIn(id, day) {
+    const date = new Date(Date.UTC(Number(id.slice(0, 4)), Number(id.slice(5, 7)) - 1, Math.min(day, daysIn(id))));
+    const weekday = date.getUTCDay();
+    if (weekday === 6) date.setUTCDate(date.getUTCDate() - 1);
+    if (weekday === 0) date.setUTCDate(date.getUTCDate() - 2);
+    return date.toISOString().slice(0, 10);
   }
 
   function nextPayday(today, day) {
     for (let offset = 0; offset < 3; offset++) {
-      const id = monthShift(today.slice(0, 7), offset), date = `${id}-${pad2(Math.min(day, daysIn(id)))}`;
+      const date = paydayIn(monthShift(today.slice(0, 7), offset), day);
       if (date > today) return date;
     }
     return null;
@@ -8710,10 +8718,10 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     try { safe = safeToSpend(); } catch { safe = null; }
     try { checks = dailyChecks(); } catch { checks = {active:[], dismissed:0}; }
     panel.hidden = false;
-    const paydayText = safe ? `${safe.payday.day}${safe.payday.source === 'default' ? ' (assumed)' : ''}` : '';
+    const paydayText = safe ? `${shortDate(safe.until)} (${safe.payday.day}th, or the Friday before if it’s a weekend)` : '';
     const safeHTML = safe ? `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><strong class="daily-amount${safe.safe < 0 ? ' is-negative' : ''}">${money(safe.safe)}</strong><span class="daily-sub">TNG ${money(safe.tng)} − ${money(safe.bills)} bills due before ${shortDate(safe.until)}${safe.missing ? ` · ${safe.missing} bill${safe.missing === 1 ? '' : 's'} without an amount not counted` : ''}</span>
       <details class="daily-details"><summary>Bills counted · payday ${escape(paydayText)}</summary>${safe.rows.length ? `<ul class="daily-list">${safe.rows.map((row) => `<li><span>${escape(shortDate(row.due))} · ${escape(row.name)}${row.overdue ? ' · overdue' : ''}</span><span>${money(row.amount)}</span></li>`).join('')}</ul>` : '<p class="daily-sub">No unpaid bills before payday.</p>'}
-      <label class="daily-payday">Payday (day of month)<input class="field-input" type="number" min="1" max="31" step="1" inputmode="numeric" value="${safe.payday.day}" data-daily-payday></label><p class="daily-sub">Saved in this browser only. Card bills count because you pay them from TNG.</p></details></div>`
+      <label class="daily-payday">Salary day of month<input class="field-input" type="number" min="1" max="31" step="1" inputmode="numeric" value="${safe.payday.day}" data-daily-payday></label><p class="daily-sub">Saved in this browser only. Card bills count because you pay them from TNG.</p></details></div>`
       : `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><span class="daily-sub">Add this month’s TNG balance to see it.</span></div>`;
     const checksHTML = `<div class="daily-checks"><span class="daily-label">Double-count check${checks.active.length ? ` · ${checks.active.length}` : ''}</span>${checks.active.length ? `<ul class="daily-check-list">${checks.active.map((check) => `<li class="daily-check is-${check.level}"><div><strong>${check.title}</strong><p>${check.detail}</p></div><button class="button button-secondary daily-dismiss" type="button" data-daily-dismiss="${escape(check.key)}">Looks fine</button></li>`).join('')}</ul>` : `<p class="daily-sub">No likely double counts in last, this or next month.</p>`}${checks.dismissed ? `<button class="daily-link" type="button" data-daily-restore>Show ${checks.dismissed} hidden</button>` : ''}</div>`;
     panel.innerHTML = safeHTML + checksHTML;
