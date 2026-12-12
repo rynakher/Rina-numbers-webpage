@@ -6415,7 +6415,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
       const due = item.dueDate ? `${item.dueDate.slice(8)}/${item.dueDate.slice(5,7)}${Number(item.dueDate.slice(0,4)) !== month.year ? '/'+item.dueDate.slice(2,4) : ''}` : '—';
       return `<tr class="bill-row ${item.paid === true ? 'is-paid' : 'is-pending'}" data-compare-bill-row="${escape(item.id)}">
         <td>${editButton(month, 'bills', item.id, 'date', 'bill-value-button bill-date-button', `Edit due date for ${name} in ${monthLabel(month)}${item.dueDate ? ', '+item.dueDate : ', not recorded'}`, due)}</td>
-        <td>${editButton(month, 'bills', item.id, '', 'bill-name-button', `Edit ${name} in ${monthLabel(month)}`, escape(name))}${item.creditAccountId ? `<button class="bill-record-payment" data-compare-card-statement="${escape(item.creditAccountId)}" data-compare-month="${escape(month.id)}" type="button" aria-label="Confirm statement for ${escape(name)} in ${escape(monthLabel(month))}" title="${item.creditStatementDate ? 'Confirmed statement ' + escape(item.creditStatementDate) : 'Confirm the bank statement amount'}">Statement</button>` : ''}</td>
+        <td>${editButton(month, 'bills', item.id, '', 'bill-name-button', `Edit ${name} in ${monthLabel(month)}`, escape(name))}${window.RiriLoanLine?.(month, item) || ''}${item.creditAccountId ? `<button class="bill-record-payment" data-compare-card-statement="${escape(item.creditAccountId)}" data-compare-month="${escape(month.id)}" type="button" aria-label="Confirm statement for ${escape(name)} in ${escape(monthLabel(month))}" title="${item.creditStatementDate ? 'Confirmed statement ' + escape(item.creditStatementDate) : 'Confirm the bank statement amount'}">Statement</button>` : ''}</td>
         <td class="bill-amount">${editButton(month, 'bills', item.id, 'amount', 'bill-value-button', `Edit amount for ${name} in ${monthLabel(month)}`, money(item.amount))}</td>
         <td><div class="bill-payment-controls"><label class="bill-paid-control"><input type="checkbox" data-compare-bill-paid="${escape(item.id)}" data-compare-month="${escape(month.id)}"${item.paid === true ? ' checked' : ''}${recorded ? ' disabled title="Edit recorded payments in Transactions to change status"' : ''} aria-label="Mark ${escape(name)} paid in ${escape(monthLabel(month))}"><span class="sr-only">${item.paid === true ? 'Paid' : item.paid === false ? 'Unpaid' : 'Not recorded'}</span></label>${canRecord ? `<button class="bill-record-payment" data-compare-record-bill-payment="${escape(item.id)}" data-compare-month="${escape(month.id)}" type="button" aria-label="Record payment for ${escape(name)} in ${escape(monthLabel(month))}" title="Record payment">Record</button>` : ''}</div>${item.paid === null || item.paid === undefined ? '<span class="bill-status-unconfirmed">Not recorded</span>' : ''}</td>
       </tr>`;
@@ -8837,6 +8837,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     } catch (error) { data = previous; creditBillingStatus = previousStatus; notify(`The balance could not be saved: ${error.message}`); }
     finally { billSaving = false; render(); }
   }
+  // The two-month view is drawn by its own module; it shows the same line.
+  window.RiriLoanLine = (month, item) => { try { return data ? loanLineHTML(month, item) : ''; } catch { return ''; } };
   document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-loan-balance]');
     if (button) editLoanBalance(button.dataset.loanBalance, button.dataset.loanMonth);
