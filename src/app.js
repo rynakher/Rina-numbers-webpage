@@ -8806,14 +8806,18 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     if (!(step > 0)) return null;
     const value = (id) => Number(id.slice(0, 4)) * 12 + Number(id.slice(5, 7));
     const after = Math.max(0, cents(plan.loanBalance.amount) - step * (value(monthId) - value(plan.loanBalance.asOfMonth)));
-    return {plan, after:after / 100, left:Math.ceil(after / step), lastAmount:after % step ? (after % step) / 100 : step / 100};
+    const byBalance = Math.ceil(after / step);
+    // A stepped (tiered) loan: the payment count says how many are left, so the balance is spread over them instead.
+    const counted = plan.kind === 'instalment' && Number.isInteger(plan.total) && Number.isInteger(item.instalmentNumber) ? Math.max(0, plan.total - item.instalmentNumber) : null;
+    if (counted !== null && after > 0 && counted > 0 && counted !== byBalance) return {plan, after:after / 100, left:counted, average:Math.round(after / counted) / 100, uneven:true};
+    return {plan, after:after / 100, left:byBalance, lastAmount:after % step ? (after % step) / 100 : step / 100};
   }
 
   function loanLineHTML(month, item) {
     const state = loanState(month.id, item);
     if (!state) return item.billPlanId && (data.billPlans || []).find((entry) => entry.id === item.billPlanId)?.kind === 'instalment'
       ? `<button class="bill-record-payment" data-loan-balance="${escape(item.billPlanId)}" data-loan-month="${escape(month.id)}" type="button" title="Add the loan's outstanding balance">Balance</button>` : '';
-    return `<button class="bill-loan-balance" data-loan-balance="${escape(state.plan.id)}" data-loan-month="${escape(month.id)}" type="button" title="Edit outstanding balance">Baki ${money(state.after)} after this${state.left ? ` · ${state.left} more${state.lastAmount !== state.plan.amount ? `, last ${money(state.lastAmount)}` : ''}` : ' · settled'}</button>`;
+    return `<button class="bill-loan-balance" data-loan-balance="${escape(state.plan.id)}" data-loan-month="${escape(month.id)}" type="button" title="Edit outstanding balance">Baki ${money(state.after)} after this${state.left ? ` · ${state.left} more${state.uneven ? `, avg ${money(state.average)} (stepped plan)` : state.lastAmount !== state.plan.amount ? `, last ${money(state.lastAmount)}` : ''}` : ' · settled'}</button>`;
   }
 
   async function editLoanBalance(planId, monthId) {
