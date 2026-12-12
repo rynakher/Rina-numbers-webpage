@@ -1029,6 +1029,10 @@
       $('[data-sync-account]').hidden = !session.signedIn;
       $('[data-sync-account-email]').textContent = session.user?.email || '';
       $('[data-sync-detail]').textContent = message;
+      try {
+        window.__ririSyncState = {configured:true, signedIn:session.signedIn === true, choice:choice?.kind || null};
+        document.dispatchEvent(new CustomEvent('riri-sync-state', {detail:window.__ririSyncState}));
+      } catch { /* The warning banner is optional. */ }
       $('[data-sync-choice]').hidden = !choice;
       $('[data-sync-use-cloud]').hidden = choice?.kind === 'empty';
       $('[data-sync-choice-text]').textContent = choice?.kind === 'empty'
@@ -2056,7 +2060,8 @@
       if (account.billingCycleEdited !== undefined && typeof account.billingCycleEdited !== 'boolean') throw new Error('The statement date edit marker is invalid.');
       ids.add(account.id);
       const instalments = validateInstalments(account.instalments);
-      return {id:account.id, name:account.name.trim(), limit:account.limit, balanceMode:account.balanceMode, balance:account.balance, updatedAt:timestamp(account.updatedAt), editedLocally:account.editedLocally === true, billingCycle:billingCycle(account.billingCycle), billingCycleEdited:account.billingCycleEdited === true, ...(instalments.length ? {instalments} : {})};
+      const scheduledCharges = validateScheduledCharges(account.scheduledCharges);
+      return {id:account.id, name:account.name.trim(), limit:account.limit, balanceMode:account.balanceMode, balance:account.balance, updatedAt:timestamp(account.updatedAt), editedLocally:account.editedLocally === true, billingCycle:billingCycle(account.billingCycle), billingCycleEdited:account.billingCycleEdited === true, ...(instalments.length ? {instalments} : {}), ...(scheduledCharges.length ? {scheduledCharges} : {})};
     });
   }
 
@@ -2077,6 +2082,36 @@
       ids.add(plan.id);
       return {id:plan.id, name:plan.name.trim(), monthly:cents(plan.monthly) / 100, remaining:plan.remaining, nextDueMonth:plan.nextDueMonth, billing:plan.billing};
     });
+  }
+
+  // A charge the card will take on a known future date (for example a
+  // PayLater instalment that bills this card). It is posted as a card
+  // expense on that date, so Used only rises when the bank's does.
+  function validateScheduledCharges(list) {
+    if (list === null || list === undefined) return [];
+    if (!Array.isArray(list) || list.length > 100) throw new Error('A card can list up to 100 upcoming charges.');
+    const ids = new Set();
+    return list.map((charge) => {
+      if (!charge || typeof charge.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(charge.id) || ids.has(charge.id)) throw new Error('An upcoming charge has an invalid or duplicate identifier.');
+      if (typeof charge.date !== 'string' || !/^(?:20\d{2}|21\d{2}|2200)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(charge.date) || !Number.isFinite(Date.parse(charge.date+'T00:00:00Z')) || new Date(charge.date+'T00:00:00Z').toISOString().slice(0, 10) !== charge.date) throw new Error('Choose a valid date for each upcoming charge.');
+      if (!validAmount(charge.amount, true) || charge.amount <= 0) throw new Error('Enter each upcoming charge as an amount above zero.');
+      if (typeof charge.note !== 'string' || !charge.note.trim() || charge.note.length > 200) throw new Error('Describe each upcoming charge in up to 200 characters.');
+      if (typeof charge.category !== 'string' || !charge.category.trim() || charge.category.length > 60) throw new Error('Choose a category of up to 60 characters for each upcoming charge.');
+      if (charge.posted !== undefined && typeof charge.posted !== 'boolean') throw new Error('An upcoming charge has an invalid posted status.');
+      ids.add(charge.id);
+      return {id:charge.id, date:charge.date, amount:cents(charge.amount) / 100, note:charge.note.trim(), category:charge.category.trim(), posted:charge.posted === true};
+    }).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  }
+
+  function scheduledHTML(account) {
+    let charges;
+    try { charges = validateScheduledCharges(account?.scheduledCharges).filter((charge) => !charge.posted); } catch { charges = []; }
+    if (!charges.length) return '';
+    const rows = charges.map((charge) => {
+      const cycle = cycleForDate(account, charge.date), due = cycle?.dueDates?.[0];
+      return `<li><span>${escape(charge.date.split('-').reverse().join('/'))} · ${escape(charge.note)}</span><span>${money(charge.amount)}${due ? ` · bill due ${escape(due.split('-').reverse().join('/'))}` : ''}</span></li>`;
+    }).join('');
+    return `<div class="credit-instalments credit-scheduled"><p class="credit-cycle-summary"><strong>Upcoming charges ${money(charges.reduce((sum, charge) => sum + cents(charge.amount), 0) / 100)}</strong> · added to Used automatically on each date</p><ul class="credit-instalment-list">${rows}</ul></div>`;
   }
 
   const monthNumber = (id) => Number(id.slice(0, 4)) * 12 + Number(id.slice(5, 7)) - 1;
@@ -2265,7 +2300,7 @@
       const value = values(account), usable = value.used !== null && value.used >= 0 && value.used <= MAX_AMOUNT;
       const billContext = paymentBillContext(options,account);
       const billLine = billLineHTML(billContext.month,billContext.bills);
-      return `<section class="credit-account" data-credit-account="${escape(account.id)}" aria-label="${escape(account.name)} credit"><div class="credit-account-header"><h3>${escape(account.name)}</h3><button class="button button-secondary" type="button" data-credit-edit="${escape(account.id)}">Edit card</button></div>${statsHTML(account)}${utilizationHTML(account)}${instalmentHTML(account)}${cycleHTML(account)}${billLine}${account.balance === null ? '<p class="credit-unknown">Enter available credit or credit used.</p>' : ''}<div class="credit-account-actions"><button class="button button-secondary" type="button" data-credit-use="${escape(account.id)}"${usable ? '' : ' disabled'}>${typeof options.onBalancePreview === 'function' ? 'Update bill' : 'Use as bill amount'}</button></div></section>`;
+      return `<section class="credit-account" data-credit-account="${escape(account.id)}" aria-label="${escape(account.name)} credit"><div class="credit-account-header"><h3>${escape(account.name)}</h3><button class="button button-secondary" type="button" data-credit-edit="${escape(account.id)}">Edit card</button></div>${statsHTML(account)}${utilizationHTML(account)}${instalmentHTML(account)}${scheduledHTML(account)}${cycleHTML(account)}${billLine}${account.balance === null ? '<p class="credit-unknown">Enter available credit or credit used.</p>' : ''}<div class="credit-account-actions"><button class="button button-secondary" type="button" data-credit-use="${escape(account.id)}"${usable ? '' : ' disabled'}>${typeof options.onBalancePreview === 'function' ? 'Update bill' : 'Use as bill amount'}</button></div></section>`;
     }).join('') || '<p class="credit-empty">Add a card to track its limit and available credit.</p>'}</div></div>`;
     options.container.querySelector('[data-credit-add]').addEventListener('click', () => openEditor(null));
     options.container.querySelectorAll('[data-credit-edit]').forEach((button) => button.addEventListener('click', () => openEditor(button.dataset.creditEdit)));
@@ -2278,7 +2313,7 @@
     dialog.id = 'credit-card-dialog';
     dialog.className = 'dialog credit-card-dialog';
     dialog.setAttribute('aria-labelledby', 'credit-card-title');
-    dialog.innerHTML = `<form id="credit-card-form" novalidate><div class="dialog-header"><div><h2 id="credit-card-title">Edit card</h2></div><button class="close-button" type="button" data-close-credit aria-label="Close credit card">×</button></div><div class="dialog-body"><div class="field"><label class="field-label" for="credit-card-name">Card name</label><input class="field-input" id="credit-card-name" type="text" maxlength="100" autocomplete="off" required></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-limit">Credit limit · RM</label><input class="field-input" id="credit-card-limit" type="number" min="0" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-mode">Enter</label><select class="field-input" id="credit-card-mode"><option value="available">Available credit</option><option value="used">Credit used</option></select></div><div class="field"><label class="field-label" for="credit-card-balance" id="credit-card-balance-label">Available credit · RM</label><input class="field-input" id="credit-card-balance" type="number" min="-${MAX_AMOUNT}" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-closing-day">Statement cutoff day</label><input class="field-input" id="credit-card-closing-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-due-day">Usual due day · next month</label><input class="field-input" id="credit-card-due-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div></div><p id="credit-card-cycle-help" class="field-help"></p><div id="credit-card-preview" class="credit-preview" aria-live="polite"></div><p class="field-help">Available credit + credit used = credit limit. Blank amounts stay unknown.</p><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Instalments inside Used</span><button class="button button-secondary" type="button" data-credit-instalment-add>Add instalment</button></div><p class="field-help">For plans such as PayLater, EPP or 0% instalments. Used still counts the whole balance; only the coming payment is treated as part of the next bill.</p><div id="credit-card-instalments"></div></section><p class="field-help">Used covers all unpaid statements. Purchases after the cutoff go on the next statement.</p><section id="credit-card-align-field" class="field" hidden><label class="item-total-mode"><input id="credit-card-align-balance" type="checkbox"><span>Update the next payment forecast with this balance</span></label><p class="field-help">Review the forecast below before saving. Untick to save the card balance only.</p><div id="credit-card-align-details" hidden><label class="field-label" for="credit-card-align-date">Balance as of</label><input class="field-input" id="credit-card-align-date" type="date" min="2000-01-01" max="2200-12-31"><div id="credit-card-align-preview" class="credit-preview" aria-live="polite"></div></div></section><p id="credit-card-error" class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button class="button button-secondary" type="button" data-close-credit>Cancel</button><button id="save-credit-card" class="button button-primary" type="submit">Save card</button></div></form>`;
+    dialog.innerHTML = `<form id="credit-card-form" novalidate><div class="dialog-header"><div><h2 id="credit-card-title">Edit card</h2></div><button class="close-button" type="button" data-close-credit aria-label="Close credit card">×</button></div><div class="dialog-body"><div class="field"><label class="field-label" for="credit-card-name">Card name</label><input class="field-input" id="credit-card-name" type="text" maxlength="100" autocomplete="off" required></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-limit">Credit limit · RM</label><input class="field-input" id="credit-card-limit" type="number" min="0" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-mode">Enter</label><select class="field-input" id="credit-card-mode"><option value="available">Available credit</option><option value="used">Credit used</option></select></div><div class="field"><label class="field-label" for="credit-card-balance" id="credit-card-balance-label">Available credit · RM</label><input class="field-input" id="credit-card-balance" type="number" min="-${MAX_AMOUNT}" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-closing-day">Statement cutoff day</label><input class="field-input" id="credit-card-closing-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-due-day">Usual due day · next month</label><input class="field-input" id="credit-card-due-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div></div><p id="credit-card-cycle-help" class="field-help"></p><div id="credit-card-preview" class="credit-preview" aria-live="polite"></div><p class="field-help">Available credit + credit used = credit limit. Blank amounts stay unknown.</p><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Instalments inside Used</span><button class="button button-secondary" type="button" data-credit-instalment-add>Add instalment</button></div><p class="field-help">For plans such as PayLater, EPP or 0% instalments. Used still counts the whole balance; only the coming payment is treated as part of the next bill.</p><div id="credit-card-instalments"></div></section><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Upcoming charges</span><button class="button button-secondary" type="button" data-credit-charge-add>Add charge</button></div><p class="field-help">Charges this card will take on a set date, such as a PayLater instalment billed to this card. Each one is added to Used as a card expense on its date. TNG does not change.</p><div id="credit-card-charges"></div></section><p class="field-help">Used covers all unpaid statements. Purchases after the cutoff go on the next statement.</p><section id="credit-card-align-field" class="field" hidden><label class="item-total-mode"><input id="credit-card-align-balance" type="checkbox"><span>Update the next payment forecast with this balance</span></label><p class="field-help">Review the forecast below before saving. Untick to save the card balance only.</p><div id="credit-card-align-details" hidden><label class="field-label" for="credit-card-align-date">Balance as of</label><input class="field-input" id="credit-card-align-date" type="date" min="2000-01-01" max="2200-12-31"><div id="credit-card-align-preview" class="credit-preview" aria-live="polite"></div></div></section><p id="credit-card-error" class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button class="button button-secondary" type="button" data-close-credit>Cancel</button><button id="save-credit-card" class="button button-primary" type="submit">Save card</button></div></form>`;
     document.body.append(dialog);
     dialog.querySelectorAll('[data-close-credit]').forEach((button) => button.addEventListener('click', () => { if (!session?.saving) dialog.close(); }));
     dialog.addEventListener('cancel', (event) => { if (session?.saving) event.preventDefault(); });
@@ -2311,6 +2346,38 @@
     });
     dialog.querySelector('#credit-card-instalments').addEventListener('input', updatePreview);
     dialog.querySelector('#credit-card-instalments').addEventListener('change', updatePreview);
+    dialog.querySelector('[data-credit-charge-add]').addEventListener('click', () => {
+      const list = dialog.querySelector('#credit-card-charges');
+      if (list.children.length >= 100) return;
+      list.insertAdjacentHTML('beforeend', chargeRowHTML({id:`charge-${crypto.randomUUID()}`, date:'', amount:null, note:'', category:'Other', posted:false}));
+      list.lastElementChild.querySelector('[data-charge-date]').focus();
+      updatePreview();
+    });
+    dialog.querySelector('#credit-card-charges').addEventListener('click', (event) => {
+      const remove = event.target.closest('[data-charge-remove]');
+      if (!remove || session?.saving) return;
+      remove.closest('[data-charge-id]').remove();
+      updatePreview();
+    });
+    dialog.querySelector('#credit-card-charges').addEventListener('input', updatePreview);
+    dialog.querySelector('#credit-card-charges').addEventListener('change', updatePreview);
+  }
+
+  function chargeRowHTML(charge) {
+    const id = escape(charge.id), posted = charge.posted === true, lock = posted ? ' disabled' : '';
+    return `<div class="credit-instalment-row${posted ? ' is-posted' : ''}" data-charge-id="${id}" data-charge-posted="${posted}"><label class="field-label">Description<input class="field-input" data-charge-note type="text" maxlength="200" autocomplete="off" value="${escape(charge.note || '')}" placeholder="e.g. Agoda via Atome PayLater"${lock}></label><label class="field-label">Date<input class="field-input" data-charge-date type="date" min="2000-01-01" max="2200-12-31" value="${escape(charge.date || '')}"${lock}></label><label class="field-label">Amount · RM<input class="field-input" data-charge-amount type="number" min="0.01" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" value="${charge.amount === null ? '' : charge.amount.toFixed(2)}"${lock}></label><label class="field-label">Category<input class="field-input" data-charge-category type="text" maxlength="60" autocomplete="off" value="${escape(charge.category || 'Other')}"${lock}></label><button class="button button-secondary credit-instalment-remove" type="button" data-charge-remove aria-label="Remove charge">${posted ? 'Posted · remove from list' : 'Remove'}</button></div>`;
+  }
+
+  function readCharges() {
+    return [...dialog.querySelectorAll('[data-charge-id]')].map((row) => {
+      const note = row.querySelector('[data-charge-note]').value.trim();
+      const input = row.querySelector('[data-charge-amount]'), raw = input.value.trim();
+      if (input.validity.badInput || !/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)) throw new Error(`Enter the amount for ${note || 'each upcoming charge'}.`);
+      const date = row.querySelector('[data-charge-date]').value;
+      if (!date) throw new Error(`Choose the date for ${note || 'each upcoming charge'}.`);
+      return {id:row.dataset.chargeId, date, amount:cents(Number(raw)) / 100, note:note || 'Upcoming charge',
+        category:row.querySelector('[data-charge-category]').value.trim() || 'Other', posted:row.dataset.chargePosted === 'true'};
+    });
   }
 
   function instalmentRowHTML(plan) {
@@ -2344,6 +2411,7 @@
     dialog.querySelector('#credit-card-closing-day').value = account?.billingCycle?.closingDay ?? '';
     dialog.querySelector('#credit-card-due-day').value = account?.billingCycle?.dueDay ?? '';
     dialog.querySelector('#credit-card-instalments').innerHTML = (account?.instalments || []).map(instalmentRowHTML).join('');
+    dialog.querySelector('#credit-card-charges').innerHTML = (account?.scheduledCharges || []).map(chargeRowHTML).join('');
     dialog.querySelector('#credit-card-align-balance').checked = false;
     dialog.querySelector('#credit-card-align-date').value = todayMY();
     dialog.querySelector('#credit-card-align-field').hidden = !account || typeof session.options.onBalancePreview !== 'function';
@@ -2375,7 +2443,7 @@
     const closingDay = readDay('#credit-card-closing-day'), dueDay = readDay('#credit-card-due-day');
     const dueDayOptions = dueDay === null ? [...(session.account?.billingCycle?.dueDayOptions || [])] : [];
     const cycle = closingDay === null && dueDay === null && !dueDayOptions.length ? null : {closingDay, dueDay, dueDayOptions, dueMonthOffset:1};
-    return {id:session.account?.id || 'draft-card', name:dialog.querySelector('#credit-card-name').value.trim() || 'Card', limit:readAmount('#credit-card-limit', true), balanceMode:session.mode, balance:readAmount('#credit-card-balance', session.mode === 'used'), updatedAt:session.account?.updatedAt || null, editedLocally:session.account?.editedLocally || false, billingCycle:cycle, billingCycleEdited:session.account?.billingCycleEdited || false, instalments:readInstalments()};
+    return {id:session.account?.id || 'draft-card', name:dialog.querySelector('#credit-card-name').value.trim() || 'Card', limit:readAmount('#credit-card-limit', true), balanceMode:session.mode, balance:readAmount('#credit-card-balance', session.mode === 'used'), updatedAt:session.account?.updatedAt || null, editedLocally:session.account?.editedLocally || false, billingCycle:cycle, billingCycleEdited:session.account?.billingCycleEdited || false, instalments:readInstalments(), scheduledCharges:readCharges()};
   }
 
   function updateLabels() {
@@ -2415,7 +2483,7 @@
     updateLabels();
     try {
       const draft = validateAccounts([readDraft()])[0];
-      dialog.querySelector('#credit-card-preview').innerHTML = statsHTML(draft) + utilizationHTML(draft) + instalmentHTML({...draft, updatedAt:null}) + cycleHTML(draft);
+      dialog.querySelector('#credit-card-preview').innerHTML = statsHTML(draft) + utilizationHTML(draft) + instalmentHTML({...draft, updatedAt:null}) + scheduledHTML(draft) + cycleHTML(draft);
       const options = session.account?.billingCycle?.dueDayOptions || [];
       dialog.querySelector('#credit-card-cycle-help').textContent = options.length && draft.billingCycle?.dueDay === null ? `Due day varies: ${options.join(' or ')}. Leave the due day blank to keep these options. Set each bill’s exact due date from its statement.` : 'Dates are estimates. Confirm the exact due date on each statement.';
       updateAlignmentPreview(draft);
@@ -2461,7 +2529,8 @@
       const draft = readDraft();
       draft.name = dialog.querySelector('#credit-card-name').value.trim();
       const financialChanged = !active.account || ['name','limit','balanceMode','balance'].some((key) => active.account[key] !== draft[key])
-        || JSON.stringify(validateInstalments(active.account.instalments)) !== JSON.stringify(validateInstalments(draft.instalments));
+        || JSON.stringify(validateInstalments(active.account.instalments)) !== JSON.stringify(validateInstalments(draft.instalments))
+        || JSON.stringify(validateScheduledCharges(active.account.scheduledCharges)) !== JSON.stringify(validateScheduledCharges(draft.scheduledCharges));
       const cycleChanged = JSON.stringify(active.account?.billingCycle || null) !== JSON.stringify(draft.billingCycle);
       const wantsAlignment = !dialog.querySelector('#credit-card-align-field').hidden && dialog.querySelector('#credit-card-align-balance').checked;
       if (!financialChanged && !cycleChanged && !wantsAlignment) { dialog.close(); return; }
@@ -2491,7 +2560,7 @@
     }
   }
 
-  window.RiriCredit = Object.freeze({validateAccounts, mergeAccounts, values, matchAccount, cycleForDate, render, instalmentSummary, validateInstalments});
+  window.RiriCredit = Object.freeze({validateAccounts, mergeAccounts, values, matchAccount, cycleForDate, render, instalmentSummary, validateInstalments, validateScheduledCharges});
 })();
 
 (() => {
@@ -7527,6 +7596,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     renderCreditAndTransactions(month);
     if (window.RiriStatements && $('statement-review-panel')) window.RiriStatements.render({container:$('statement-review-panel'),data,monthId:month.id,notify});
     if (window.RiriSavings && $('savings-goal-panel')) window.RiriSavings.render({container:$('savings-goal-panel'), goal:data.savingsGoal, notify, onSave:saveSavingsGoal});
+    renderDaily();
     if (workspaceController?.current() === 'work') renderWork();
   }
 
@@ -7796,7 +7866,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
       $('card-bill-review-form').addEventListener('input',previewCardBillReview);
       $('card-bill-review-form').addEventListener('submit',saveCardBillReview);
     }
-    cardBillReview = {accountId,monthId,saving:false,snapshot:JSON.stringify(data),maxStatementDate:asOfDate};
+    cardBillReview = {accountId,monthId,saving:false,snapshot:JSON.stringify(data),maxStatementDate:asOfDate,
+      previousAmount:typeof target?.amount === 'number' ? target.amount : null, previousConfirmed:Boolean(target?.creditStatementDate)};
     $('card-bill-review-title').textContent = `${account.name} · ${month.name} bill`;
     const cardValues = window.RiriCredit.values(account), used = cardValues.statementUsed;
     $('card-bill-review-balance').textContent = cardValues.instalmentHeld ? `Current card balance: ${money(cardValues.used)}, including ${money(cardValues.instalmentHeld)} of instalments not billed yet. Excluding those: ${money(used)}.` : `Current card balance: ${money(cardValues.used)}.`;
@@ -7834,7 +7905,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
         amount:parseMoneyInput($('card-bill-review-amount'),false),statementDate,reviewImportedAmounts:$('card-bill-review-import-confirm').checked});
       const monthName = (id) => { const month = data.months.find((item) => item.id === id); return `${month.name} ${month.year}`; };
       const source = proposal.sourceChange;
-      $('card-bill-review-preview').innerHTML = `<p><span>Bill due ${escape(proposal.dueDate.split('-').reverse().join('/'))}</span><strong>${money(proposal.amount)}</strong></p>${proposal.paidAmount ? `<p><span>Remaining after recorded payments</span><strong>${money(proposal.remaining)}</strong></p>` : ''}${source ? `<p><span>Remove stale ${escape(monthName(source.monthId))} card bill</span><strong>−${money(source.previousAmount)}</strong></p>` : ''}<p><span>${escape(monthName(proposal.monthId))} total bills</span><strong>${money(proposal.targetChange.beforeTotal)} → ${money(proposal.targetChange.afterTotal)}</strong></p>`;
+      $('card-bill-review-preview').innerHTML = `<p><span>Bill due ${escape(proposal.dueDate.split('-').reverse().join('/'))}</span><strong>${money(proposal.amount)}</strong></p>${proposal.paidAmount ? `<p><span>Remaining after recorded payments</span><strong>${money(proposal.remaining)}</strong></p>` : ''}${source ? `<p><span>Remove stale ${escape(monthName(source.monthId))} card bill</span><strong>−${money(source.previousAmount)}</strong></p>` : ''}<p><span>${escape(monthName(proposal.monthId))} total bills</span><strong>${money(proposal.targetChange.beforeTotal)} → ${money(proposal.targetChange.afterTotal)}</strong></p>${statementDifferenceHTML(proposal)}`;
       $('card-bill-review-import-choice').hidden = !proposal.requiresImportedReview;
       $('card-bill-review-imports').innerHTML = proposal.requiresImportedReview ? `<details class="card-bill-imports"><summary>Other imported amounts · Details</summary><ul>${proposal.importedItems.map((item) => `<li>${escape(item.site || 'Unlabelled amount')}: ${money(item.amount)}</li>`).join('')}${proposal.recordedRemainder ? `<li>Unallocated total: ${money(proposal.recordedRemainder)}</li>` : ''}</ul><p>These amounts are kept. If they include this card bill, correct them in Edit bills first.</p></details>` : '';
       $('card-bill-review-error').hidden = true;
@@ -8490,11 +8561,246 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
   $('empty-import').addEventListener('click', () => $('backup-file').click());
   $('backup-file').addEventListener('change', restoreBackup);
   window.RiriClaimActions = {setReceived:saveClaimReceived, receivedTotal:receivedClaims, pendingTotal:pendingClaims};
+
+  // ---- Daily helpers: sync warning, checks, safe to spend, upcoming card charges ----
+  const DAILY_DISMISSED_KEY = 'riri-daily-dismissed-v1', DAILY_PAYDAY_KEY = 'riri-payday-v1';
+  let scheduledPosting = false, dailyBound = false, scheduledTimer = null;
+  const scheduledFailed = new Set();
+  const dailyStore = {
+    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch { /* Per-browser convenience only. */ } }
+  };
+  const pad2 = (value) => String(value).padStart(2, '0');
+  const shortDate = (iso) => iso ? iso.split('-').reverse().slice(0, 2).join('/') : 'no date';
+  const monthShift = (id, offset) => { const value = Number(id.slice(0, 4)) * 12 + Number(id.slice(5, 7)) - 1 + offset; return `${Math.floor(value / 12)}-${pad2(value % 12 + 1)}`; };
+  const daysIn = (id) => new Date(Date.UTC(Number(id.slice(0, 4)), Number(id.slice(5, 7)), 0)).getUTCDate();
+  const dayGap = (first, second) => Math.abs(Date.parse(first+'T00:00:00Z') - Date.parse(second+'T00:00:00Z')) / 86400000;
+
+  function dailyToday() {
+    const parts = new Intl.DateTimeFormat('en-CA', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:'Asia/Kuala_Lumpur'}).formatToParts(new Date());
+    return ['year','month','day'].map((type) => parts.find((part) => part.type === type).value).join('-');
+  }
+
+  function paydaySetting() {
+    const saved = Number(dailyStore.get(DAILY_PAYDAY_KEY));
+    if (Number.isInteger(saved) && saved >= 1 && saved <= 31) return {day:saved, source:'set'};
+    const dates = (data.transactions || []).filter((record) => !record.deleted && record.type === 'income' && record.linkType === 'payslip').map((record) => record.date).sort();
+    if (dates.length) return {day:Number(dates.at(-1).slice(8, 10)), source:'recorded'};
+    return {day:25, source:'default'};
+  }
+
+  function nextPayday(today, day) {
+    for (let offset = 0; offset < 3; offset++) {
+      const id = monthShift(today.slice(0, 7), offset), date = `${id}-${pad2(Math.min(day, daysIn(id)))}`;
+      if (date > today) return date;
+    }
+    return null;
+  }
+
+  // TNG now, less every unpaid bill (card bills included, since TNG pays them)
+  // that falls due before the next payday. Overdue bills count too.
+  function safeToSpend() {
+    const today = dailyToday(), month = data.months.find((item) => item.id === today.slice(0, 7));
+    if (!month || month.openingBalance === null) return null;
+    const payday = paydaySetting(), until = nextPayday(today, payday.day);
+    if (!until) return null;
+    const rows = []; let total = 0, missing = 0;
+    for (const entry of data.months) {
+      if (entry.id < month.id || entry.id > until.slice(0, 7)) continue;
+      for (const bill of entry.billItems || []) {
+        if (bill.paid === true) continue;
+        const due = bill.dueDate || null;
+        if (due ? due >= until : entry.id !== month.id) continue;
+        if (bill.amount === null || bill.amount === undefined) { missing++; continue; }
+        const recorded = (entry.billPayments || []).filter((payment) => payment.billItemId === bill.id).reduce((sum, payment) => sum + cents(payment.amount), 0);
+        const remaining = cents(bill.amount) - recorded;
+        if (remaining <= 0) continue;
+        rows.push({name:bill.site || 'Unlabelled bill', due, amount:remaining / 100, overdue:Boolean(due && due < today)});
+        total += remaining;
+      }
+    }
+    rows.sort((a, b) => (a.due || '').localeCompare(b.due || ''));
+    return {today, until, payday, tng:month.openingBalance, bills:total / 100, safe:(cents(month.openingBalance) - total) / 100, rows, missing};
+  }
+
+  // Likely double counts across last, this and next month. Read-only hints.
+  function dailyChecks() {
+    const today = dailyToday(), from = monthShift(today.slice(0, 7), -1), to = monthShift(today.slice(0, 7), 1);
+    const records = (data.transactions || []).filter((record) => !record.deleted && record.monthId >= from && record.monthId <= to);
+    const cards = new Map((data.creditAccounts || []).map((account) => [account.id, account]));
+    const accountName = (id) => id === 'tng' ? 'TNG' : id === 'savings' ? 'Savings' : cards.get(id)?.name || 'a card';
+    const quote = (record) => record.note ? `“${escape(record.note)}”` : escape(record.category);
+    const words = (text) => new Set(String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 4 && !/^\d+$/.test(word)));
+    const related = (bill, record) => { const name = words(bill.site); if (!name.size) return false; for (const word of words(`${record.note} ${record.category}`)) for (const part of name) if (part === word || part.includes(word) || word.includes(part)) return true; return false; };
+    const out = [];
+    const seen = new Map();
+    for (const record of records) {
+      const key = [record.date, record.type, record.accountId, cents(record.amount), record.targetCardId || '', record.billItemId || ''].join('|');
+      const first = seen.get(key);
+      if (first) out.push({key:`dup|${[first.id, record.id].sort().join('|')}`, level:'warning', title:`Two identical entries on ${shortDate(record.date)}`,
+        detail:`${money(record.amount)} on ${escape(accountName(record.accountId))}: ${quote(first)} and ${quote(record)}. If this was one payment, delete one of them in Transactions.`});
+      else seen.set(key, record);
+    }
+    for (const month of data.months) {
+      if (month.id < from || month.id > to) continue;
+      const label = `${month.name} ${month.year}`;
+      for (const bill of month.billItems || []) {
+        if (typeof bill.amount !== 'number' || bill.amount <= 0) continue;
+        const amount = cents(bill.amount), anchor = bill.dueDate || `${month.id}-15`, name = escape(bill.site || 'A bill');
+        const linked = records.filter((record) => record.linkType === 'bill' && record.billItemId === bill.id && record.monthId === month.id);
+        if (!bill.creditAccountId) {
+          const cardCharge = records.find((record) => record.type === 'expense' && cards.has(record.accountId) && record.linkType !== 'bill' && cents(record.amount) === amount && dayGap(record.date, anchor) <= 12 && related(bill, record));
+          if (cardCharge) out.push({key:`cardbill|${month.id}|${bill.id}|${cardCharge.id}`, level:'warning', title:`${name} may already be on ${escape(accountName(cardCharge.accountId))}`,
+            detail:`${escape(label)} has this bill at ${money(bill.amount)}, and ${escape(accountName(cardCharge.accountId))} has a ${money(cardCharge.amount)} charge on ${shortDate(cardCharge.date)} (${quote(cardCharge)}). If the card paid it, keeping the bill takes it from TNG again when you pay the card.`});
+        }
+        const loose = records.find((record) => record.type === 'expense' && record.accountId === 'tng' && record.linkType !== 'bill' && cents(record.amount) === amount && dayGap(record.date, anchor) <= 20 && related(bill, record));
+        if (loose && linked.length) out.push({key:`twice|${month.id}|${bill.id}|${loose.id}`, level:'warning', title:`${name} may be paid twice from TNG`,
+          detail:`A recorded payment settles this ${money(bill.amount)} bill in ${escape(label)}, and ${quote(loose)} on ${shortDate(loose.date)} takes the same amount from TNG again.`});
+        else if (loose && bill.paid === true) out.push({key:`ticked|${month.id}|${bill.id}|${loose.id}`, level:'info', title:`${name} is ticked Paid and also entered as an expense`,
+          detail:`${quote(loose)} (${money(loose.amount)}, ${shortDate(loose.date)}) isn’t linked to the bill. TNG is counted once, but Spent counts it as spending. Fine if that’s what you want.`});
+      }
+    }
+    const payments = records.filter((record) => record.type === 'card_payment');
+    for (let i = 0; i < payments.length; i++) for (let j = i + 1; j < payments.length; j++) {
+      const first = payments[i], second = payments[j];
+      if (first.targetCardId === second.targetCardId && cents(first.amount) === cents(second.amount) && dayGap(first.date, second.date) <= 7 && first.billItemId !== second.billItemId)
+        out.push({key:`cardpay|${[first.id, second.id].sort().join('|')}`, level:'warning', title:`Two ${escape(accountName(first.targetCardId))} payments of ${money(first.amount)}`,
+          detail:`Recorded on ${shortDate(first.date)} and ${shortDate(second.date)}. If you paid the card once, delete one in Transactions.`});
+    }
+    let dismissed;
+    try { dismissed = new Set(JSON.parse(dailyStore.get(DAILY_DISMISSED_KEY) || '[]')); } catch { dismissed = new Set(); }
+    const unique = new Map(out.map((check) => [check.key, check]));
+    return {active:[...unique.values()].filter((check) => !dismissed.has(check.key)), dismissed:[...unique.keys()].filter((key) => dismissed.has(key)).length};
+  }
+
+  function statementDifferenceHTML(proposal) {
+    if (!cardBillReview || cardBillReview.previousAmount === null) return '';
+    const before = cardBillReview.previousAmount, change = cents(proposal.amount) - cents(before);
+    const account = data.creditAccounts.find((item) => item.id === cardBillReview.accountId);
+    const plans = window.RiriCredit?.instalmentSummary?.(account)?.plans || [];
+    const plansLine = plans.length ? `<p class="card-bill-instalment-note"><span>Card instalments</span><strong>${plans.map((plan) => `${escape(plan.name)} · ${plan.left} left`).join('; ')}</strong></p><p class="field-help">If the statement shows a different number of payments left, change it in Edit card.</p>` : '';
+    return `<p><span>Saved ${cardBillReview.previousConfirmed ? 'statement' : 'estimate'}</span><strong>${money(before)} → ${money(proposal.amount)} · ${change === 0 ? 'no change' : `${change > 0 ? '+' : '−'}${money(Math.abs(change) / 100)}`}</strong></p>${plansLine}`;
+  }
+
+  function renderSyncWarning() {
+    const banner = $('sync-warning');
+    if (!banner) return;
+    const state = window.__ririSyncState;
+    const show = Boolean(data && state?.configured && (!state.signedIn || state.choice));
+    banner.hidden = !show;
+    if (!show) return;
+    banner.innerHTML = !state.signedIn
+      ? `<div class="sync-warning-copy"><strong>This browser isn’t signed in to Sync</strong><p>These figures may be older than on your other devices. Sign in before adding anything here.</p></div><button class="button button-secondary" type="button" data-daily-sync>Sign in to Sync</button>`
+      : `<div class="sync-warning-copy"><strong>Sync is waiting for a choice</strong><p>Open Sync and choose which copy to keep. Pick the cloud figures unless this browser has your latest numbers.</p></div><button class="button button-secondary" type="button" data-daily-sync>Open Sync</button>`;
+  }
+
+  function renderDaily() {
+    renderSyncWarning();
+    if (data && !scheduledPosting && !scheduledTimer) {
+      const today = dailyToday();
+      const postable = (charge) => !charge.posted && charge.date <= today && !scheduledFailed.has(charge.id)
+        && data.months.some((month) => month.id === charge.date.slice(0, 7)) && !(data.transactionStartMonth && charge.date.slice(0, 7) < data.transactionStartMonth);
+      if ((data.creditAccounts || []).some((account) => (account.scheduledCharges || []).some(postable)))
+        scheduledTimer = setTimeout(() => { scheduledTimer = null; postScheduledCharges(); }, 800);
+    }
+    const panel = $('daily-panel');
+    if (!panel) return;
+    if (!data || workspaceController?.current() === 'work') { panel.hidden = true; return; }
+    let safe = null, checks = {active:[], dismissed:0};
+    try { safe = safeToSpend(); } catch { safe = null; }
+    try { checks = dailyChecks(); } catch { checks = {active:[], dismissed:0}; }
+    panel.hidden = false;
+    const paydayText = safe ? `${safe.payday.day}${safe.payday.source === 'default' ? ' (assumed)' : ''}` : '';
+    const safeHTML = safe ? `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><strong class="daily-amount${safe.safe < 0 ? ' is-negative' : ''}">${money(safe.safe)}</strong><span class="daily-sub">TNG ${money(safe.tng)} − ${money(safe.bills)} bills due before ${shortDate(safe.until)}${safe.missing ? ` · ${safe.missing} bill${safe.missing === 1 ? '' : 's'} without an amount not counted` : ''}</span>
+      <details class="daily-details"><summary>Bills counted · payday ${escape(paydayText)}</summary>${safe.rows.length ? `<ul class="daily-list">${safe.rows.map((row) => `<li><span>${escape(shortDate(row.due))} · ${escape(row.name)}${row.overdue ? ' · overdue' : ''}</span><span>${money(row.amount)}</span></li>`).join('')}</ul>` : '<p class="daily-sub">No unpaid bills before payday.</p>'}
+      <label class="daily-payday">Payday (day of month)<input class="field-input" type="number" min="1" max="31" step="1" inputmode="numeric" value="${safe.payday.day}" data-daily-payday></label><p class="daily-sub">Saved in this browser only. Card bills count because you pay them from TNG.</p></details></div>`
+      : `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><span class="daily-sub">Add this month’s TNG balance to see it.</span></div>`;
+    const checksHTML = `<div class="daily-checks"><span class="daily-label">Double-count check${checks.active.length ? ` · ${checks.active.length}` : ''}</span>${checks.active.length ? `<ul class="daily-check-list">${checks.active.map((check) => `<li class="daily-check is-${check.level}"><div><strong>${check.title}</strong><p>${check.detail}</p></div><button class="button button-secondary daily-dismiss" type="button" data-daily-dismiss="${escape(check.key)}">Looks fine</button></li>`).join('')}</ul>` : `<p class="daily-sub">No likely double counts in last, this or next month.</p>`}${checks.dismissed ? `<button class="daily-link" type="button" data-daily-restore>Show ${checks.dismissed} hidden</button>` : ''}</div>`;
+    panel.innerHTML = safeHTML + checksHTML;
+    if (!dailyBound) {
+      dailyBound = true;
+      panel.addEventListener('click', (event) => {
+        const dismiss = event.target.closest('[data-daily-dismiss]');
+        if (dismiss) {
+          let list; try { list = JSON.parse(dailyStore.get(DAILY_DISMISSED_KEY) || '[]'); } catch { list = []; }
+          if (!Array.isArray(list)) list = [];
+          list.push(dismiss.dataset.dailyDismiss);
+          dailyStore.set(DAILY_DISMISSED_KEY, JSON.stringify([...new Set(list)].slice(-300)));
+          renderDaily();
+        }
+        if (event.target.closest('[data-daily-restore]')) { dailyStore.set(DAILY_DISMISSED_KEY, '[]'); renderDaily(); }
+      });
+      panel.addEventListener('change', (event) => {
+        const input = event.target.closest('[data-daily-payday]');
+        if (!input) return;
+        const value = Number(input.value);
+        if (Number.isInteger(value) && value >= 1 && value <= 31) { dailyStore.set(DAILY_PAYDAY_KEY, String(value)); renderDaily(); }
+        else notify('Enter a payday from 1 to 31.');
+      });
+      $('sync-warning')?.addEventListener('click', (event) => {
+        if (event.target.closest('[data-daily-sync]')) document.querySelector('[data-sync-open]')?.click();
+      });
+      document.addEventListener('riri-sync-state', () => renderSyncWarning());
+    }
+  }
+
+  // Upcoming card charges become card expenses on their date. The transaction
+  // id comes from the charge id, so two synced devices cannot post it twice.
+  async function postScheduledCharges() {
+    if (!data || scheduledPosting || editSession || pendingMonth || billSaving || persistBusy || remoteApplying || newMonthSaving || document.querySelector('dialog[open]')) return;
+    const today = dailyToday();
+    const due = [];
+    for (const account of data.creditAccounts || []) for (const charge of account.scheduledCharges || []) if (!charge.posted && charge.date <= today) due.push({accountId:account.id, charge});
+    if (!due.length) return;
+    const previous = data, previousStatus = creditBillingStatus;
+    scheduledPosting = true; billSaving = true;
+    const posted = [];
+    try {
+      let candidate = clone(previous);
+      for (const {accountId, charge} of due) {
+        const monthId = charge.date.slice(0, 7);
+        if (!candidate.months.some((month) => month.id === monthId) || candidate.transactionStartMonth && monthId < candidate.transactionStartMonth) continue;
+        const id = `scheduled-${charge.id}`.slice(0, 80);
+        if (!(candidate.transactions || []).some((record) => record.id === id)) {
+          const record = {id, monthId, date:charge.date, type:'expense', accountId, amount:charge.amount, category:charge.category, note:charge.note,
+            linkType:'none', billItemId:null, targetCardId:null, updatedAt:new Date().toISOString(), deleted:false, editedLocally:true};
+          candidate = window.RiriLedger.applyChange(candidate, record, {recalculateCash, propagateLinkedMonths});
+        }
+        const account = candidate.creditAccounts.find((item) => item.id === accountId);
+        account.scheduledCharges = account.scheduledCharges.map((item) => item.id === charge.id ? {...item, posted:true} : item);
+        account.editedLocally = true;
+        posted.push(charge);
+      }
+      if (!posted.length) return;
+      candidate.version = financeVersion(candidate);
+      data = reconcileCreditBills(validateData(candidate));
+      if (!await persist()) { data = previous; creditBillingStatus = previousStatus; for (const charge of posted) scheduledFailed.add(charge.id); return; }
+      notify(`Added ${posted.length} upcoming card charge${posted.length === 1 ? '' : 's'} to the card balance. TNG is unchanged.`);
+    } catch (error) {
+      data = previous; creditBillingStatus = previousStatus;
+      for (const {charge} of due) scheduledFailed.add(charge.id);
+      notify(`An upcoming card charge could not be added: ${error.message}`);
+    } finally {
+      billSaving = false; scheduledPosting = false; render();
+    }
+  }
+
+  function openQuickAddFromLink() {
+    const parameters = new URLSearchParams(location.search);
+    if (parameters.get('add') !== 'expense') return;
+    parameters.delete('add');
+    try { history.replaceState(null, '', location.pathname + (parameters.toString() ? '?' + parameters : '') + location.hash); } catch { /* Keep the link as it is. */ }
+    setTimeout(() => quickExpense(), 300);
+  }
+
   window.RiriPlanStatus = Object.freeze({forMonth:(monthId) => planStatusForMonth(monthId)});
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshToday(); });
   setInterval(refreshToday, 60000);
   try { loadData(); render(); } catch (error) { data = null; render(); notify(`Could not load the finance data: ${error.message}`); }
   const ready = persistOpeningCorrection().then((saved) => saved === true, () => { notify('The card bill correction could not be saved. Reload to try again.'); return false; });
+  ready.then(() => { postScheduledCharges(); openQuickAddFromLink(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) postScheduledCharges(); });
+  setInterval(postScheduledCharges, 1800000);
   window.RiriAppSync = Object.freeze({getPlain:getCommittedPlain, canApplyRemote, applyRemote, prepareUpload, ready, applyStatementCorrection, applyWorkImport, isLocalReadable:() => !localDataReadFailed && !window.RIRI_STORAGE?.cacheReadFailed});
   workspaceController = window.RiriWorkspace?.mount({
     canSwitch:() => !window.RiriWorkUI?.isEditing?.() && !billSaving && !editSession && !pendingMonth && !persistBusy && !remoteApplying && !newMonthSaving && !document.querySelector('dialog[open]'),

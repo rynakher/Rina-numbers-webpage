@@ -5,8 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0d12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="riri">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src https://sdvtrijensjfyrfvupne.supabase.co; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src https://sdvtrijensjfyrfvupne.supabase.co; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>riri · Workspace</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23c8f56c'/%3E%3Ctext x='12' y='30' font-family='sans-serif' font-size='34' font-weight='700' font-style='italic' fill='%2317200e'%3Er%3C/text%3E%3C/svg%3E">
   <style>
@@ -1100,6 +1106,29 @@ button.transaction-row:hover { background: #182017; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 
+.sync-warning { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; padding: 14px 18px; border: 1px solid #655335; border-radius: 12px; background: #282218; color: #e6d4b3; }
+.sync-warning strong { display: block; font-size: 13px; }
+.sync-warning p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: #d6c3a0; }
+.daily-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 18px; margin: 0 0 14px; padding: 16px 20px; }
+.daily-label { display: block; color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+.daily-amount { display: block; margin: 6px 0 4px; color: var(--lime); font-size: 26px; font-weight: 600; letter-spacing: -.01em; }
+.daily-amount.is-negative { color: #f0a58f; }
+.daily-sub { display: block; margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.daily-details { margin-top: 8px; font-size: 12px; }
+.daily-details summary { cursor: pointer; color: var(--text); }
+.daily-list { margin: 8px 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.8; }
+.daily-list li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line-soft); }
+.daily-list li span:last-child { flex: none; white-space: nowrap; }
+.daily-payday { display: grid; gap: 5px; max-width: 180px; margin-top: 8px; color: var(--muted); font-size: 11px; }
+.daily-check-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.daily-check { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 10px; font-size: 12px; line-height: 1.6; }
+.daily-check.is-warning { border-color: #665137; background: #241e16; }
+.daily-check strong { display: block; color: var(--text); }
+.daily-check p { margin: 2px 0 0; color: var(--muted); }
+.daily-dismiss { flex: none; min-height: 34px; font-size: 11px; }
+.daily-link { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--lime); font: inherit; font-size: 11px; cursor: pointer; }
+.credit-instalment-row.is-posted { opacity: .65; }
+@media (max-width: 860px) { .daily-panel { grid-template-columns: 1fr; } .sync-warning { flex-direction: column; align-items: stretch; } }
 .credit-cycle-summary { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
 .credit-instalments { margin-top: 10px; }
 .credit-instalments strong { color: var(--text); font-weight: 600; }
@@ -1367,9 +1396,11 @@ html.riri-locked body { min-height:100vh; min-height:100dvh; }
         <div id="month-view-controls" class="month-view-controls" role="group" aria-label="Monthly view"><span>View</span><button class="month-view-button" data-month-view="single" type="button" aria-pressed="false">One month</button><button class="month-view-button" data-month-view="double" type="button" aria-pressed="true">Two months</button></div>
         <section class="month-bar" aria-label="Selected month"><div class="month-select-wrap"><label class="month-label" for="month-select">MONTHLY VIEW</label><select id="month-select" class="month-select"></select><span id="month-status" class="status-tag recorded"></span></div><div class="month-navigation"><button id="edit-month" class="button button-secondary edit-month-button" type="button"><span data-icon="sliders"></span>Edit month</button><button id="previous-month" class="icon-button" type="button" aria-label="Previous month"><span data-icon="left"></span></button><button id="next-month" class="icon-button" type="button" aria-label="Next month"><span data-icon="right"></span></button></div></section>
         <div id="preview-banner" class="preview-banner" role="status" hidden><div class="preview-banner-copy"><strong>Live preview</strong><p>Save month to keep these changes. Cancel returns to your saved figures.</p></div></div>
+        <div id="sync-warning" class="sync-warning" role="status" aria-live="polite" hidden></div>
         <div class="activity-workspace">
           <div class="activity-main">
             <button id="tng-balance-card" class="panel wallet-balance-card" type="button" aria-label="Edit TNG balance"></button>
+            <section id="daily-panel" class="panel daily-panel" aria-label="Safe to spend and double-count check" hidden></section>
             <section id="transactions-panel" class="panel transactions-panel" aria-label="Monthly transactions and spending"></section>
             <section id="metrics" class="metrics-grid" aria-label="Monthly figures" aria-live="polite"></section>
             <div id="monthly-workspace" class="monthly-workspace">

@@ -82,6 +82,9 @@ def build(data_path: Path, key: bytes, out: Path, envelope_page: Path = None) ->
     leak_check(page, data, shell + app + loader)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding='utf-8')
+    # Home-screen files (manifest, icons) are public and hold no figures.
+    for static in sorted((ROOT / 'src/static').glob('*')):
+        (out.parent / static.name).write_bytes(static.read_bytes())
     print(f'Wrote {out} ({len(page):,} bytes); data encrypted ({len(plain):,} bytes plain).')
 
 
