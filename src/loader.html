@@ -1,0 +1,462 @@
+<script>
+
+(() => {
+  'use strict';
+  const ENCRYPTED_STORAGE_KEY = 'riri-encrypted-finance-v1';
+  const AAD = new TextEncoder().encode('riri-finance:v1');
+  const STATEMENT_CORRECTION_AAD = new TextEncoder().encode('riri-statement-correction:v1');
+  const WORK_IMPORT_AAD = new TextEncoder().encode('riri-work-import:v1');
+  const DEVICE_PIN_STORAGE_KEY = 'riri-device-pin-v1';
+  const DEVICE_PIN_AAD = new TextEncoder().encode('riri-device-pin:v1');
+  const PIN_ITERATIONS = 600000;
+  const MAX_PIN_ITERATIONS = 2000000;
+  const DATA_KEY = 'riri-private-finance-v1';
+  const payload = JSON.parse(document.getElementById('riri-encrypted-data').textContent);
+  const form = document.getElementById('riri-unlock-form');
+  const field = document.getElementById('riri-access-key');
+  const button = document.getElementById('riri-unlock-button');
+  const pinForm = document.getElementById('riri-pin-unlock-form');
+  const pinField = document.getElementById('riri-device-pin');
+  const pinButton = document.getElementById('riri-pin-unlock-button');
+  const errorMessage = document.getElementById('unlock-error');
+  const pinDialog = document.getElementById('riri-pin-dialog');
+  const pinSetupForm = document.getElementById('riri-pin-setup-form');
+  const pinNew = document.getElementById('riri-pin-new');
+  const pinConfirm = document.getElementById('riri-pin-confirm');
+  const pinSetupError = document.getElementById('device-pin-error');
+  let cryptoKey = null, accessKey = null, decryptedCache = null, started = false, unlocking = false, cloudSync = null, cacheReadFailed = false;
+  let savingPin = false;
+  let pendingCorrectionToken = null;
+  let pendingWorkImportToken = null;
+  let encryptedCacheRecord = null;
+
+  const encode = (bytes) => {
+    let binary = '';
+    for (let index = 0; index < bytes.length; index++) binary += String.fromCharCode(bytes[index]);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const decode = (value) => {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Invalid encoded value.');
+    const encoded = value.replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(encoded + '='.repeat((4 - encoded.length % 4) % 4)), (c) => c.charCodeAt(0));
+    if (encode(bytes) !== value) throw new Error('Invalid encoded value.');
+    return bytes;
+  };
+  const parseKey = (value) => {
+    const trimmed = value.trim();
+    if (/^https?:\/\//i.test(trimmed)) return new URLSearchParams(new URL(trimmed).hash.slice(1)).get('key') || '';
+    return trimmed;
+  };
+  const decrypt = async (record, key) => {
+    if (!record || record.version !== 1 || record.algorithm !== 'A256GCM') throw new Error('Unsupported encrypted data.');
+    const iv = decode(record.iv);
+    if (iv.length !== 12) throw new Error('Invalid encrypted data.');
+    const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv, additionalData:AAD}, key, decode(record.ciphertext));
+    return new TextDecoder('utf-8', {fatal:true}).decode(plain);
+  };
+  const encrypt = async (value) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:AAD}, cryptoKey, new TextEncoder().encode(value));
+    return {version:1, algorithm:'A256GCM', iv:encode(iv), ciphertext:encode(new Uint8Array(ciphertext))};
+  };
+  const baseURL = () => location.origin + location.pathname + location.search;
+  const privateLink = () => `${baseURL()}#key=${accessKey}`;
+
+  function statementCorrectionStatus(message, status = 'pending') {
+    let result = document.getElementById('riri-statement-correction-result');
+    if (!result) {
+      result = document.createElement('p');
+      result.id = 'riri-statement-correction-result';
+      result.className = 'device-pin-status';
+      result.setAttribute('role', 'status');
+      result.setAttribute('aria-live', 'polite');
+      result.setAttribute('aria-atomic', 'true');
+      document.querySelector('.hosted-controls').append(result);
+    }
+    result.dataset.status = status;
+    result.textContent = message;
+  }
+
+  async function applyStatementCorrectionLink(token, hasSavedCopy) {
+    statementCorrectionStatus('Applying your statement correction…');
+    try {
+      if (!hasSavedCopy || cacheReadFailed || !window.RiriAppSync?.isLocalReadable()) {
+        throw new Error('Open this correction link in the browser where your riri figures are saved. This bill was not changed.');
+      }
+      let patch;
+      try {
+        if (typeof token !== 'string' || !token.length || token.length > 16384) throw new Error('invalid-correction');
+        const record = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(decode(token)));
+        if (!record || Array.isArray(record) || Object.keys(record).sort().join(',') !== 'algorithm,ciphertext,iv,version'
+            || record.version !== 1 || record.algorithm !== 'A256GCM') throw new Error('invalid-correction');
+        const iv = decode(record.iv), ciphertext = decode(record.ciphertext);
+        if (iv.length !== 12 || ciphertext.length < 16 || ciphertext.length > 8208) throw new Error('invalid-correction');
+        const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv, additionalData:STATEMENT_CORRECTION_AAD}, cryptoKey, ciphertext);
+        if (plain.byteLength > 8192) throw new Error('invalid-correction');
+        patch = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(plain));
+      } catch {
+        throw new Error('This correction link could not be opened. This bill was not changed.');
+      }
+      if (await window.RiriAppSync.ready !== true) throw new Error('The saved figures could not finish opening. This bill was not changed. Reload and open this correction link again.');
+      if (typeof window.RiriAppSync?.applyStatementCorrection !== 'function') throw new Error('Reload the latest riri page and open this correction link again.');
+      const result = await window.RiriAppSync.applyStatementCorrection(patch);
+      if (!result || !['applied','unchanged'].includes(result.status) || typeof result.message !== 'string') throw new Error('The statement correction could not be verified. Check the bill before trying again.');
+      statementCorrectionStatus(result.message, result.status);
+    } catch (error) {
+      statementCorrectionStatus(error instanceof Error ? error.message : 'This bill could not be changed. Open the correction link again.', 'blocked');
+    }
+  }
+
+  async function applyWorkImportLink(token, hasSavedCopy) {
+    let result=document.getElementById('riri-work-import-result');
+    if(!result){result=document.createElement('p');result.id='riri-work-import-result';result.className='device-pin-status';result.style.flex='1 1 300px';result.style.maxWidth='650px';result.setAttribute('role','status');result.setAttribute('aria-live','polite');document.querySelector('.hosted-controls').append(result);}
+    result.textContent='Loading your Work records…';result.dataset.status='pending';
+    try {
+      if(!hasSavedCopy||cacheReadFailed||!window.RiriAppSync?.isLocalReadable())throw new Error('Open the private Work update in the same browser where your riri Finance figures are saved. No records were changed.');
+      if(typeof token!=='string'||!token.length||token.length>1500000)throw new Error('This private Work update is invalid.');
+      let payload;
+      try{
+        const envelope=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(token)));
+        if(envelope.version!==1||envelope.algorithm!=='A256GCM'||!Number.isSafeInteger(envelope.length)||envelope.length<1||envelope.length>3000000)throw new Error('Invalid Work package.');
+        const iv=decode(envelope.iv);if(iv.length!==12)throw new Error('Invalid Work package.');
+        const compressed=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:WORK_IMPORT_AAD},cryptoKey,decode(envelope.ciphertext));
+        const plain=fflate.inflateSync(new Uint8Array(compressed),{out:new Uint8Array(envelope.length)});
+        payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain));
+      }catch{throw new Error('The private Work update could not be opened. No records were changed.');}
+      if(await window.RiriAppSync.ready!==true)throw new Error('Reload riri, then reopen the private Work update.');
+      const saved=await window.RiriAppSync.applyWorkImport(payload);
+      result.textContent=saved.message;result.dataset.status=saved.status;
+    }catch(error){result.textContent=error.message||'The Work update could not be applied.';result.dataset.status='blocked';}
+  }
+
+  async function preserveRecovery(plain, details = {}) {
+    const storageName = 'riri-sync-recovery-v1';
+    const raw = localStorage.getItem(storageName);
+    const history = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(history)) throw new Error('Recovery storage is unavailable.');
+    const previousCipher = details.kind !== 'cloud' ? localStorage.getItem(ENCRYPTED_STORAGE_KEY) : null;
+    if (previousCipher) history.push({version:1,savedAt:new Date().toISOString(),kind:'previous-storage',record:await encrypt(previousCipher)});
+    history.push({version:1,savedAt:new Date().toISOString(),kind:details.kind === 'cloud' ? 'cloud' : 'local',record:await encrypt(plain)});
+    localStorage.setItem(storageName, JSON.stringify(history.slice(-6)));
+  }
+
+  function connectCloud() {
+    const config = document.getElementById('riri-sync-config');
+    if (!config || !window.RiriCloudSyncUI || !window.RiriAppSync) return;
+    const container = document.createElement('div');
+    container.className = 'riri-cloud-controls';
+    document.querySelector('.hosted-controls').append(container);
+    cloudSync = window.RiriCloudSyncUI.mount({
+      container, config:JSON.parse(config.textContent),
+      setupSQL:JSON.parse(document.getElementById('riri-sync-setup').textContent),
+      getPlain:() => window.RiriAppSync.getPlain(),
+      encrypt,
+      decrypt:(record) => decrypt(record, cryptoKey),
+      canApplyRemote:() => Boolean(cryptoKey) && window.RiriAppSync.canApplyRemote(),
+      applyRemote:(plain, context) => window.RiriAppSync.applyRemote(plain, context),
+      prepareUpload:(plain, context) => window.RiriAppSync.prepareUpload(plain, context),
+      preserveLocal:preserveRecovery,
+      isLocalReadable:() => !cacheReadFailed && window.RiriAppSync.isLocalReadable()
+    });
+    window.RIRI_CLOUD = cloudSync;
+  }
+
+  function devicePinRecord() {
+    try {
+      const stored = localStorage.getItem(DEVICE_PIN_STORAGE_KEY);
+      if (!stored || stored.length > 1024) return null;
+      const record = JSON.parse(stored);
+      if (!record || record.version !== 1 || record.algorithm !== 'A256GCM' || record.kdf !== 'PBKDF2-HMAC-SHA256'
+          || !Number.isInteger(record.iterations) || record.iterations < PIN_ITERATIONS || record.iterations > MAX_PIN_ITERATIONS
+          || typeof record.salt !== 'string' || record.salt.length !== 22 || decode(record.salt).length !== 16
+          || typeof record.iv !== 'string' || record.iv.length !== 16 || decode(record.iv).length !== 12
+          || typeof record.ciphertext !== 'string' || record.ciphertext.length !== 64 || decode(record.ciphertext).length !== 48) return null;
+      return record;
+    } catch { return null; }
+  }
+
+  async function pinWrappingKey(pin, salt, iterations) {
+    if (!/^[0-9]{6}$/.test(pin)) throw new Error('invalid-pin');
+    const bytes = new TextEncoder().encode(pin);
+    let material;
+    try { material = await crypto.subtle.importKey('raw', bytes, 'PBKDF2', false, ['deriveKey']); }
+    finally { bytes.fill(0); }
+    return crypto.subtle.deriveKey(
+      {name:'PBKDF2', hash:'SHA-256', salt, iterations}, material,
+      {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']
+    );
+  }
+
+  async function keyFromDevicePin(pin) {
+    const record = devicePinRecord();
+    if (!record) throw new Error('invalid-pin');
+    const wrappingKey = await pinWrappingKey(pin, decode(record.salt), record.iterations);
+    const plain = await crypto.subtle.decrypt(
+      {name:'AES-GCM', iv:decode(record.iv), additionalData:DEVICE_PIN_AAD, tagLength:128}, wrappingKey, decode(record.ciphertext)
+    );
+    const bytes = new Uint8Array(plain);
+    if (bytes.length !== 32) { bytes.fill(0); throw new Error('invalid-pin'); }
+    return bytes;
+  }
+
+  function showUnlockMode(usePin) {
+    const hasPin = Boolean(devicePinRecord());
+    pinForm.hidden = !(usePin && hasPin);
+    form.hidden = !pinForm.hidden;
+    document.getElementById('riri-use-device-pin').hidden = !hasPin;
+    document.getElementById('unlock-description').textContent = pinForm.hidden
+      ? 'Your financial figures are encrypted. Open your complete private link, or paste its access key below.'
+      : 'This browser has a device PIN. Enter it to open your encrypted tracker.';
+    errorMessage.hidden = true;
+    field.value = ''; pinField.value = '';
+  }
+
+  function refreshPinControls(message = '') {
+    const hasPin = Boolean(devicePinRecord());
+    const control = document.getElementById('riri-set-pin');
+    if (control) control.textContent = hasPin ? 'Change device PIN' : 'Set device PIN';
+    document.getElementById('device-pin-title').textContent = hasPin ? 'Change device PIN' : 'Set device PIN';
+    document.getElementById('riri-pin-remove').hidden = !hasPin;
+    const status = document.getElementById('riri-pin-status');
+    if (status) { status.textContent = message; status.hidden = !message; }
+  }
+
+  function clearPinSetup() {
+    pinNew.value = ''; pinConfirm.value = '';
+    pinSetupError.textContent = ''; pinSetupError.hidden = true;
+  }
+
+  function setPinSetupBusy(busy) {
+    savingPin = busy;
+    for (const control of pinSetupForm.querySelectorAll('input, button')) control.disabled = busy;
+    document.getElementById('riri-pin-save').textContent = busy ? 'Saving device PIN…' : 'Save device PIN';
+  }
+
+  async function saveDevicePin() {
+    if (savingPin || !accessKey || !cryptoKey) return;
+    const pin = pinNew.value;
+    const confirmation = pinConfirm.value;
+    if (!/^[0-9]{6}$/.test(pin) || pin !== confirmation) {
+      pinSetupError.textContent = 'Enter the same six-digit PIN in both fields.';
+      pinSetupError.hidden = false;
+      pinNew.value = ''; pinConfirm.value = ''; pinNew.focus();
+      return;
+    }
+    clearPinSetup();
+    setPinSetupBusy(true);
+    const bytes = decode(accessKey);
+    try {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const wrappingKey = await pinWrappingKey(pin, salt, PIN_ITERATIONS);
+      const ciphertext = await crypto.subtle.encrypt(
+        {name:'AES-GCM', iv, additionalData:DEVICE_PIN_AAD, tagLength:128}, wrappingKey, bytes
+      );
+      const record = {version:1, algorithm:'A256GCM', kdf:'PBKDF2-HMAC-SHA256', iterations:PIN_ITERATIONS,
+        salt:encode(salt), iv:encode(iv), ciphertext:encode(new Uint8Array(ciphertext))};
+      localStorage.setItem(DEVICE_PIN_STORAGE_KEY, JSON.stringify(record));
+      refreshPinControls('Device PIN saved in this browser. Keep your full private link.');
+      pinDialog.close();
+    } catch {
+      pinSetupError.textContent = 'This browser could not save the device PIN. Keep using your full private link.';
+      pinSetupError.hidden = false;
+    } finally {
+      bytes.fill(0);
+      setPinSetupBusy(false);
+    }
+  }
+
+  async function copyPrivateLink() {
+    if (!accessKey) return;
+    const link = privateLink();
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable.');
+      await navigator.clipboard.writeText(link);
+      const control = document.getElementById('riri-copy-private');
+      control.textContent = 'Link copied';
+      setTimeout(() => { if (control.isConnected) control.textContent = 'Copy private link'; }, 2500);
+    } catch {
+      const input = document.getElementById('riri-copy-link');
+      input.value = link;
+      document.getElementById('riri-copy-message').textContent = '';
+      document.getElementById('riri-copy-dialog').showModal();
+      input.focus(); input.select();
+    }
+  }
+
+  function addControls() {
+    const controls = document.createElement('div');
+    controls.className = 'hosted-controls';
+    controls.innerHTML = '<details class="hosted-privacy"><summary class="button button-secondary">Privacy</summary><div class="hosted-actions"><button id="riri-set-pin" class="button button-secondary" type="button">Set device PIN</button><button id="riri-copy-private" class="button button-secondary" type="button">Copy private link</button><button id="riri-lock" class="button button-secondary" type="button">Lock</button></div></details><p id="riri-pin-status" class="device-pin-status" role="status" aria-live="polite" hidden></p>';
+    document.querySelector('main').prepend(controls);
+    refreshPinControls();
+    document.getElementById('riri-set-pin').addEventListener('click', () => {
+      clearPinSetup(); refreshPinControls();
+      pinDialog.showModal(); pinNew.focus();
+    });
+    document.getElementById('riri-copy-private').addEventListener('click', copyPrivateLink);
+    document.getElementById('riri-lock').addEventListener('click', () => {
+      cloudSync?.destroy(); cloudSync = null; window.RIRI_CLOUD = null;
+      cryptoKey = null; accessKey = null; decryptedCache = null;
+      field.value = ''; pinField.value = ''; clearPinSetup();
+      document.getElementById('riri-copy-link').value = '';
+      window.RIRI_FINANCE = null; window.RIRI_STORAGE = null; window.RiriAppSync = null;
+      document.documentElement.classList.add('riri-locked');
+      document.getElementById('riri-unlock-page').hidden = false;
+      document.querySelector('.app-shell').replaceChildren();
+      location.replace(baseURL());
+    });
+  }
+
+  async function unlock(raw, usePin = false) {
+    if (started || unlocking) return;
+    unlocking = true;
+    for (const control of [button, pinButton, document.getElementById('riri-use-private-link'), document.getElementById('riri-use-device-pin')]) control.disabled = true;
+    const activeButton = usePin ? pinButton : button;
+    activeButton.textContent = 'Opening your tracker…';
+    errorMessage.hidden = true;
+    field.value = ''; pinField.value = '';
+    try {
+      if (!window.isSecureContext || !crypto.subtle) throw new Error('secure-context');
+      const bytes = usePin ? await keyFromDevicePin(raw) : decode(parseKey(raw));
+      if (bytes.length !== 32) { bytes.fill(0); throw new Error('wrong-key'); }
+      const value = encode(bytes);
+      let key;
+      try { key = await crypto.subtle.importKey('raw', bytes, {name:'AES-GCM'}, false, ['decrypt','encrypt']); }
+      finally { bytes.fill(0); }
+      const source = JSON.parse(await decrypt(payload, key));
+      if (!source || ![1,2,3,4,5,6,7,8,9].includes(source.version) || !Array.isArray(source.months) || !source.months.length) throw new Error('invalid-source');
+      cryptoKey = key;
+      accessKey = value;
+      decryptedCache = null;
+      cacheReadFailed = false;
+      let hasSavedCopy = false;
+      try {
+        const stored = localStorage.getItem(ENCRYPTED_STORAGE_KEY);
+        if (stored) { decryptedCache = await decrypt(JSON.parse(stored), key); hasSavedCopy = true; }
+        encryptedCacheRecord = stored;
+      } catch { cacheReadFailed = true; }
+      window.RIRI_STORAGE = {
+        get cacheReadFailed() { return cacheReadFailed; },
+        get isCurrent() { return localStorage.getItem(ENCRYPTED_STORAGE_KEY) === encryptedCacheRecord; },
+        getItem(name) { return name === DATA_KEY ? decryptedCache : null; },
+        async setItem(name, value, options = {}) {
+          if (name !== DATA_KEY || !cryptoKey) throw new Error('Tracker is locked.');
+          if (cacheReadFailed && options.recovered !== true) throw new Error('Restore the cloud copy or a private backup before saving over an unreadable local copy.');
+          const encrypted = await encrypt(String(value));
+          if (cacheReadFailed) await preserveRecovery(String(value));
+          if (typeof options.canCommit === 'function' && !options.canCommit()) throw new Error('The saved figures changed while syncing.');
+          if (options.requireCurrentCopy && localStorage.getItem(ENCRYPTED_STORAGE_KEY) !== encryptedCacheRecord) throw new Error('A newer copy was saved in another tab. Reload riri before saving Work.');
+          const nextEncryptedRecord = JSON.stringify(encrypted);
+          localStorage.setItem(ENCRYPTED_STORAGE_KEY, nextEncryptedRecord);
+          encryptedCacheRecord = nextEncryptedRecord;
+          decryptedCache = String(value);
+          if (options.recovered === true) cacheReadFailed = false;
+        }
+      };
+      window.RIRI_FINANCE = source;
+      const code = JSON.parse(document.getElementById('riri-app-source').textContent);
+      const app = document.createElement('script');
+      app.textContent = code;
+      document.body.appendChild(app);
+      started = true;
+      field.value = '';
+      document.getElementById('riri-unlock-page').hidden = true;
+      document.documentElement.classList.remove('riri-locked');
+      addControls();
+      if (pendingCorrectionToken !== null) {
+        const correctionToken = pendingCorrectionToken;
+        pendingCorrectionToken = null;
+        await applyStatementCorrectionLink(correctionToken, hasSavedCopy);
+      }
+      if (pendingWorkImportToken !== null) {
+        const workImportToken=pendingWorkImportToken;pendingWorkImportToken=null;
+        await applyWorkImportLink(workImportToken,hasSavedCopy);
+      }
+      try { connectCloud(); }
+      catch {
+        const status = document.createElement('p');
+        status.className = 'device-pin-status';
+        status.textContent = 'Sync needs setup. Your tracker is available on this device.';
+        document.querySelector('.hosted-controls').append(status);
+      }
+    } catch (error) {
+      cryptoKey = null; accessKey = null; decryptedCache = null;
+      errorMessage.textContent = error.message === 'secure-context'
+        ? 'Open this page using its HTTPS link in Safari or another modern browser.'
+        : usePin ? 'That PIN could not open this tracker. Try again or use your full private link.'
+          : 'That key could not open this tracker. Use the complete private link or check the access key.';
+      errorMessage.hidden = false;
+    } finally {
+      unlocking = false;
+      for (const control of [button, pinButton, document.getElementById('riri-use-private-link'), document.getElementById('riri-use-device-pin')]) control.disabled = false;
+      activeButton.textContent = 'Open my tracker';
+    }
+  }
+
+  form.addEventListener('submit', (event) => { event.preventDefault(); unlock(field.value); });
+  pinForm.addEventListener('submit', (event) => { event.preventDefault(); unlock(pinField.value, true); });
+  document.getElementById('riri-use-private-link').addEventListener('click', () => { showUnlockMode(false); field.focus(); });
+  document.getElementById('riri-use-device-pin').addEventListener('click', () => { showUnlockMode(true); pinField.focus(); });
+  pinSetupForm.addEventListener('submit', (event) => { event.preventDefault(); saveDevicePin(); });
+  document.getElementById('riri-pin-cancel').addEventListener('click', () => { if (!savingPin) pinDialog.close(); });
+  pinDialog.addEventListener('cancel', (event) => { if (savingPin) event.preventDefault(); });
+  pinDialog.addEventListener('close', clearPinSetup);
+  document.getElementById('riri-pin-remove').addEventListener('click', () => {
+    if (savingPin) return;
+    try {
+      localStorage.removeItem(DEVICE_PIN_STORAGE_KEY);
+      refreshPinControls('Device PIN removed from this browser. Use your full private link next time.');
+      pinDialog.close();
+    } catch {
+      pinSetupError.textContent = 'This browser could not remove the device PIN. Try again in your browser settings.';
+      pinSetupError.hidden = false;
+    }
+  });
+  document.getElementById('riri-copy-close').addEventListener('click', () => {
+    document.getElementById('riri-copy-dialog').close();
+    document.getElementById('riri-copy-link').value = '';
+  });
+  document.getElementById('riri-copy-selected').addEventListener('click', async () => {
+    const input = document.getElementById('riri-copy-link');
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(input.value);
+      else { input.select(); if (!document.execCommand('copy')) throw new Error('Select the complete link and copy it.'); }
+      document.getElementById('riri-copy-message').textContent = 'Private link copied. Keep it somewhere safe.';
+    } catch { input.focus(); input.select(); document.getElementById('riri-copy-message').textContent = 'Select the complete link above, then use Copy.'; }
+  });
+  document.getElementById('riri-copy-dialog').addEventListener('close', () => { document.getElementById('riri-copy-link').value = ''; });
+
+  function openFragment() {
+    const parameters = new URLSearchParams(location.hash.slice(1));
+    const fragmentKey = parameters.get('key');
+    const correctionToken = parameters.get('correction');
+    const workImportToken = parameters.get('workImport');
+    // Start a fresh app before a correction so an existing sync request cannot
+    // race it. Reloading keeps the device's encrypted saved figures intact.
+    if (started && (correctionToken !== null || workImportToken !== null)) {
+      if (!window.RiriAppSync?.canApplyRemote()) {
+        history.replaceState(null, '', location.pathname + location.search);
+        statementCorrectionStatus('Finish or cancel the current edit, then reopen this private update. No records were changed.', 'blocked');
+        return;
+      }
+      location.reload();
+      return;
+    }
+    if (correctionToken !== null) pendingCorrectionToken = correctionToken;
+    if (workImportToken !== null) pendingWorkImportToken = workImportToken;
+    if (fragmentKey) {
+      history.replaceState(null, '', location.pathname + location.search);
+      unlock(fragmentKey);
+    } else if (correctionToken !== null || workImportToken !== null) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  }
+  window.addEventListener('hashchange', openFragment);
+  showUnlockMode(true);
+  openFragment();
+})();
+
+</script>
+</body>
+</html>

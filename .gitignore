@@ -1,0 +1,13 @@
+# Private material never belongs in Git.
+*.key
+*.pem
+keys/
+private/
+backups/
+*backup*.json
+riri-private-*.json
+*.decrypted.*
+dist/
+node_modules/
+.DS_Store
+test-results/
