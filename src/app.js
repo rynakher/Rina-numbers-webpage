@@ -1372,6 +1372,10 @@
       if (sourceKey && sources.has(sourceKey)) throw new Error('The same source bill has more than one plan.');
       const entries = plan.monthlyAmounts ?? [];
       if (!Array.isArray(entries) || entries.length > 1200) throw new Error('The monthly bill amounts are invalid.');
+      // Optional loan balance: what is still owed after the payment for asOfMonth.
+      const loanBalance = plan.loanBalance ?? null;
+      if (loanBalance !== null && (typeof loanBalance !== 'object' || !validAmount(loanBalance.amount) || loanBalance.amount < 0
+        || typeof loanBalance.asOfMonth !== 'string' || !MONTH.test(loanBalance.asOfMonth))) throw new Error('The loan balance for a bill plan is invalid.');
       const months = new Set();
       const monthlyAmounts = entries.map((entry) => {
         if (!entry || typeof entry.month !== 'string' || !MONTH.test(entry.month) || months.has(entry.month)
@@ -1384,7 +1388,8 @@
       return {id:plan.id, name:plan.name.trim(), kind:plan.kind, amountMode:plan.amountMode,
         amount:plan.amountMode === 'fixed' ? amount : null, completedBase, total,
         anchorMonth:plan.anchorMonth, firstMonth:plan.firstMonth, dueDay:plan.dueDay ?? null,
-        sourceMonth, sourceBillId, monthlyAmounts, enabled:plan.enabled};
+        sourceMonth, sourceBillId, monthlyAmounts, enabled:plan.enabled,
+        ...(loanBalance ? {loanBalance:{amount:cents(loanBalance.amount) / 100, asOfMonth:loanBalance.asOfMonth}} : {})};
     });
   }
 
@@ -7451,7 +7456,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
         const label = item.site.trim() ? item.site : 'Unlabelled bill';
         const recorded = (month.billPayments || []).filter((payment) => payment.billItemId === item.id).reduce((sum,payment) => sum + cents(payment.amount),0);
         const canRecord = month.id >= (data.transactionStartMonth || '2026-11') && item.amount > 0 && recorded < cents(item.amount);
-        return `<tr class="bill-row ${item.paid === true ? 'is-paid' : 'is-pending'}" data-bill-row="${escape(item.id)}"><td><button class="bill-value-button bill-date-button" data-bill-edit="${escape(item.id)}" data-bill-field="date" type="button" aria-label="Edit due date for ${escape(label)}${item.dueDate ? ', '+item.dueDate : ', not recorded'}">${dueLabel(item)}</button></td><td><button class="bill-name-button" data-bill-edit="${escape(item.id)}" type="button">${escape(label)}</button>${item.creditAccountId ? `<button class="bill-record-payment" data-card-statement="${escape(item.creditAccountId)}" data-card-statement-month="${escape(month.id)}" type="button" title="${item.creditStatementDate ? 'Confirmed statement ' + escape(item.creditStatementDate) : 'Confirm the bank statement amount'}">Statement</button>` : ''}</td><td class="bill-amount"><button class="bill-value-button" data-bill-edit="${escape(item.id)}" data-bill-field="amount" type="button" aria-label="Edit amount for ${escape(label)}">${money(item.amount)}</button></td><td><div class="bill-payment-controls"><label class="bill-paid-control"><input type="checkbox" data-bill-paid="${escape(item.id)}"${item.paid === true ? ' checked' : ''}${billSaving || recorded ? ' disabled' : ''}${recorded ? ' title="Edit recorded payments in Transactions to change status"' : ''} aria-label="Mark ${escape(label)} paid"${item.paid === null ? ' aria-describedby="bill-unknown-note"' : ''}><span class="sr-only">${item.paid === true ? 'Paid' : item.paid === false ? 'Unpaid' : 'Not recorded'}</span></label>${canRecord ? `<button class="bill-record-payment" data-record-bill-payment="${escape(item.id)}" type="button" aria-label="Record payment for ${escape(label)}" title="Record payment">Record</button>` : ''}</div>${item.paid === null ? '<span class="bill-status-unconfirmed">Not recorded</span>' : ''}</td></tr>`;
+        return `<tr class="bill-row ${item.paid === true ? 'is-paid' : 'is-pending'}" data-bill-row="${escape(item.id)}"><td><button class="bill-value-button bill-date-button" data-bill-edit="${escape(item.id)}" data-bill-field="date" type="button" aria-label="Edit due date for ${escape(label)}${item.dueDate ? ', '+item.dueDate : ', not recorded'}">${dueLabel(item)}</button></td><td><button class="bill-name-button" data-bill-edit="${escape(item.id)}" type="button">${escape(label)}</button>${loanLineHTML(month, item)}${item.creditAccountId ? `<button class="bill-record-payment" data-card-statement="${escape(item.creditAccountId)}" data-card-statement-month="${escape(month.id)}" type="button" title="${item.creditStatementDate ? 'Confirmed statement ' + escape(item.creditStatementDate) : 'Confirm the bank statement amount'}">Statement</button>` : ''}</td><td class="bill-amount"><button class="bill-value-button" data-bill-edit="${escape(item.id)}" data-bill-field="amount" type="button" aria-label="Edit amount for ${escape(label)}">${money(item.amount)}</button></td><td><div class="bill-payment-controls"><label class="bill-paid-control"><input type="checkbox" data-bill-paid="${escape(item.id)}"${item.paid === true ? ' checked' : ''}${billSaving || recorded ? ' disabled' : ''}${recorded ? ' title="Edit recorded payments in Transactions to change status"' : ''} aria-label="Mark ${escape(label)} paid"${item.paid === null ? ' aria-describedby="bill-unknown-note"' : ''}><span class="sr-only">${item.paid === true ? 'Paid' : item.paid === false ? 'Unpaid' : 'Not recorded'}</span></label>${canRecord ? `<button class="bill-record-payment" data-record-bill-payment="${escape(item.id)}" type="button" aria-label="Record payment for ${escape(label)}" title="Record payment">Record</button>` : ''}</div>${item.paid === null ? '<span class="bill-status-unconfirmed">Not recorded</span>' : ''}</td></tr>`;
       }).join('')}</tbody></table></div>
       ${!visible.length ? `<p class="bills-empty">${items.length ? 'All listed bills are paid.' : 'No bills listed yet. Add a bill to track its due date and payment.'}</p>` : ''}
       <p class="bills-ledger-help">Tick changes status only. Record adds a payment transaction.</p>
@@ -8792,6 +8797,50 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
       billSaving = false; scheduledPosting = false; render();
     }
   }
+
+  // Loan balance on an instalment bill: owed after this month's payment.
+  function loanState(monthId, item) {
+    const plan = item.billPlanId ? (data.billPlans || []).find((entry) => entry.id === item.billPlanId) : null;
+    if (!plan?.loanBalance) return null;
+    const step = cents(plan.amount ?? item.amount ?? 0);
+    if (!(step > 0)) return null;
+    const value = (id) => Number(id.slice(0, 4)) * 12 + Number(id.slice(5, 7));
+    const after = Math.max(0, cents(plan.loanBalance.amount) - step * (value(monthId) - value(plan.loanBalance.asOfMonth)));
+    return {plan, after:after / 100, left:Math.ceil(after / step), lastAmount:after % step ? (after % step) / 100 : step / 100};
+  }
+
+  function loanLineHTML(month, item) {
+    const state = loanState(month.id, item);
+    if (!state) return item.billPlanId && (data.billPlans || []).find((entry) => entry.id === item.billPlanId)?.kind === 'instalment'
+      ? `<button class="bill-record-payment" data-loan-balance="${escape(item.billPlanId)}" data-loan-month="${escape(month.id)}" type="button" title="Add the loan's outstanding balance">Balance</button>` : '';
+    return `<button class="bill-loan-balance" data-loan-balance="${escape(state.plan.id)}" data-loan-month="${escape(month.id)}" type="button" title="Edit outstanding balance">Baki ${money(state.after)} after this${state.left ? ` · ${state.left} more${state.lastAmount !== state.plan.amount ? `, last ${money(state.lastAmount)}` : ''}` : ' · settled'}</button>`;
+  }
+
+  async function editLoanBalance(planId, monthId) {
+    const plan = (data.billPlans || []).find((entry) => entry.id === planId);
+    if (!plan || billSaving || editSession || pendingMonth) return;
+    const current = plan.loanBalance ? (() => { const item = data.months.find((m) => m.id === monthId)?.billItems.find((row) => row.billPlanId === planId); return item ? loanState(monthId, item)?.after : null; })() : null;
+    const answer = window.prompt(`${plan.name}: outstanding balance after the ${new Date(Date.UTC(Number(monthId.slice(0, 4)), Number(monthId.slice(5, 7)) - 1, 1)).toLocaleDateString('en-MY', {month:'long', year:'numeric', timeZone:'UTC'})} payment (RM). Leave empty to remove.`, current === null || current === undefined ? '' : current.toFixed(2));
+    if (answer === null) return;
+    const raw = answer.replace(/[,\s]|RM/gi, '');
+    if (raw && !/^\d+(?:\.\d{1,2})?$/.test(raw)) { notify('Enter the balance as a number, for example 7660.81.'); return; }
+    const previous = data, previousStatus = creditBillingStatus;
+    billSaving = true;
+    try {
+      const candidate = clone(previous);
+      const target = candidate.billPlans.find((entry) => entry.id === planId);
+      if (raw) target.loanBalance = {amount:cents(Number(raw)) / 100, asOfMonth:monthId}; else delete target.loanBalance;
+      candidate.version = financeVersion(candidate);
+      data = reconcileCreditBills(validateData(candidate));
+      if (!await persist()) { data = previous; creditBillingStatus = previousStatus; return; }
+      notify(raw ? `${plan.name} balance saved. It goes down by ${money(plan.amount ?? 0)} each month.` : `${plan.name} balance removed.`);
+    } catch (error) { data = previous; creditBillingStatus = previousStatus; notify(`The balance could not be saved: ${error.message}`); }
+    finally { billSaving = false; render(); }
+  }
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-loan-balance]');
+    if (button) editLoanBalance(button.dataset.loanBalance, button.dataset.loanMonth);
+  });
 
   function openQuickAddFromLink() {
     const parameters = new URLSearchParams(location.search);
