@@ -28,6 +28,8 @@ python3 tools/build.py --data /path/outside/repo/riri-private-backup.json \
   Keep the same key so existing links and device PINs keep working.
 * The script refuses a data or key file inside this repository, checks that the envelope decrypts
   back to the same data, and stops if readable figures from the data would appear in the page.
+* For a code-only update, add `--envelope-from live.html`: the encrypted data block is reused
+  unchanged, so devices keep their own saved copy and nothing is restored.
 * Publish only the generated `index.html` (and `.nojekyll`) to `gh-pages`.
 
 ## Never commit

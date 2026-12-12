@@ -53,7 +53,7 @@ def script_json(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
 
 
-def build(data_path: Path, key: bytes, out: Path) -> None:
+def build(data_path: Path, key: bytes, out: Path, envelope_page: Path = None) -> None:
     data = json.loads(data_path.read_text(encoding='utf-8'))
     if data.get('version') not in range(1, 10) or not isinstance(data.get('months'), list) or not data['months']:
         sys.exit('The data file is not a riri backup.')
@@ -61,10 +61,17 @@ def build(data_path: Path, key: bytes, out: Path) -> None:
     app = (ROOT / 'src/vendor.js').read_text(encoding='utf-8') + (ROOT / 'src/app.js').read_text(encoding='utf-8')
     loader = (ROOT / 'src/loader.html').read_text(encoding='utf-8')
     plain = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
-    envelope = encrypt(plain, key)
+    if envelope_page:
+        block = re.search(r'<script id="riri-encrypted-data" type="application/json">(.*?)</script>', envelope_page.read_text(encoding='utf-8'), re.S)
+        if not block:
+            sys.exit('The existing page has no encrypted data block.')
+        envelope = json.loads(block.group(1))
+    else:
+        envelope = encrypt(plain, key)
     # Round-trip before writing anything.
     check = AESGCM(key).decrypt(unb64u_cipher(envelope['iv']), unb64u_cipher(envelope['ciphertext']), AAD)
-    assert json.loads(check) == data
+    if json.loads(check) != data:
+        sys.exit('The encrypted data does not match the data file.')
     page = shell
     for marker, value in (('__RIRI_ENCRYPTED_DATA__', script_json(envelope)),
                           ('__RIRI_APP_SOURCE__', script_json(app)),
@@ -106,6 +113,7 @@ def main():
     parser.add_argument('--data', required=True)
     parser.add_argument('--key-file')
     parser.add_argument('--test-key', action='store_true', help='Use a fresh random key (local testing only); prints it.')
+    parser.add_argument('--envelope-from', help='Reuse the encrypted data block of an existing page unchanged (code-only update); it must open with the key.')
     parser.add_argument('--out', default=str(ROOT / 'dist/index.html'))
     args = parser.parse_args()
     data_path = outside_repo(Path(args.data), 'data file')
@@ -116,7 +124,7 @@ def main():
         key = unb64u(outside_repo(Path(args.key_file), 'key file').read_text(encoding='utf-8'))
     else:
         sys.exit('Pass --key-file (the existing key) or --test-key.')
-    build(data_path, key, Path(args.out))
+    build(data_path, key, Path(args.out), args.envelope_from and outside_repo(Path(args.envelope_from), 'existing page'))
 
 
 if __name__ == '__main__':
