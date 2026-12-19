@@ -6005,7 +6005,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     style.textContent = `
       .workspace-tabs{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;padding:5px;margin:0 0 25px;border:1px solid var(--line,#252a34);border-radius:12px;background:#11161e;max-width:100%}
       .workspace-tabs [data-workspace-tab]{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:114px;min-height:44px;padding:10px 20px;border:1px solid transparent;border-radius:8px;background:transparent;color:#aeb9c7;font-size:13px;font-weight:600;line-height:1.4;cursor:pointer}
-      .workspace-tabs [data-workspace-tab][aria-selected=true]{border-color:#465b31;background:#26351d;color:var(--lime,#c8f56c)}
+      .workspace-tabs [data-workspace-tab][aria-selected=true]{border-color:var(--selected-line,#3b4251);background:var(--selected,#272c36);color:var(--text,#f1f2ec)}
       .workspace-tabs [data-workspace-tab]:hover{color:#edf3e7}
       .workspace-tabs [data-workspace-tab]:focus-visible{outline:2px solid var(--lime,#c8f56c);outline-offset:3px}
       .workspace-tabs [data-workspace-tab] svg{width:17px;height:17px}
