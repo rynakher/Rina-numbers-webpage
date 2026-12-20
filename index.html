@@ -1549,9 +1549,12 @@ html.riri-locked body { min-height:100vh; min-height:100dvh; }
     return bytes;
   };
   const parseKey = (value) => {
-    const trimmed = value.trim();
-    if (/^https?:\/\//i.test(trimmed)) return new URLSearchParams(new URL(trimmed).hash.slice(1)).get('key') || '';
-    return trimmed;
+    // Accept the bare key, the full private link, or any text containing "key=…"
+    // (iPhone copy can add spaces, line breaks or a trailing full stop).
+    const trimmed = String(value || '').trim();
+    const fromLink = trimmed.match(/key=([A-Za-z0-9_\-]{40,})/);
+    if (fromLink) return fromLink[1];
+    return trimmed.replace(/\s+/g, '').replace(/[.,;:'"\u2019\u201d]+$/, '');
   };
   const decrypt = async (record, key) => {
     if (!record || record.version !== 1 || record.algorithm !== 'A256GCM') throw new Error('Unsupported encrypted data.');
