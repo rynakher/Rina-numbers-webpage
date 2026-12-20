@@ -341,7 +341,12 @@ input[type="number"] { appearance: textfield; }
 #year-overview .table-note { margin: 0; padding: 8px 16px; font-size: 10px; }
 #dashboard > .metrics-grid { scroll-margin-top: 18px; }
 #quick-expense { min-height: 44px; }
-#mobile-quick-expense { display: none; }
+#mobile-quick-expense, #mobile-scan-receipt { display: none; }
+.receipt-note { margin: 0 0 14px; padding: 11px 13px; border: 1px solid var(--selected-line); border-radius: 10px; background: var(--selected); color: var(--text); font-size: 12.5px; line-height: 1.45; }
+.receipt-note p { margin: 0; }
+.receipt-note p + p { margin-top: 6px; }
+.receipt-note .receipt-warn { color: var(--amber); }
+#scan-receipt svg, #mobile-scan-receipt svg { width: 16px; height: 16px; }
 #bill-rollover-controls { padding: 0 24px 18px; }
 [data-compare-rollover] { padding: 0 18px 16px; }
 .monthly-main #single-month-content { display: grid; align-items: start; gap: 20px; }
@@ -1167,6 +1172,7 @@ button.transaction-row:hover { background: #182017; }
 @media (max-width: 760px) {
   .main { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
   #mobile-quick-expense { display: inline-flex; position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; max-width: calc(100vw - 36px); min-height: 50px; padding: 13px 18px; border-radius: 15px; box-shadow: 0 6px 28px #0008; font-size: 13px; }
+  #mobile-scan-receipt { display: inline-flex; position: fixed; left: 18px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; min-height: 50px; padding: 13px 16px; border-radius: 15px; box-shadow: 0 6px 28px #0008; font-size: 13px; gap: 7px; align-items: center; }
   .toast { bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
   .credit-billing-alert { margin-inline: 18px; }
 }
@@ -1397,7 +1403,7 @@ html.riri-locked body { min-height:100vh; min-height:100dvh; }
       <section id="finance-workspace" role="tabpanel" aria-labelledby="workspace-tab-finance">
       <header class="topbar">
         <div><h1 class="page-title">Finance tracker</h1><p class="tracker-today">Today · <time id="tracker-today"></time></p></div>
-        <div class="toolbar"><button id="quick-expense" class="button button-primary" type="button"><span data-icon="plus"></span>Add expense</button><button id="open-calculator" class="button button-secondary" type="button" aria-controls="tracker-calculator" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h2m4 0h2M8 15h2m4 0h2M8 19h2m4 0h2"/></svg>Calculator</button><button id="export-backup" class="button button-secondary" type="button"><span data-icon="download"></span>Export backup</button><button id="new-month" class="button button-secondary" type="button"><span data-icon="plus"></span>New month</button></div>
+        <div class="toolbar"><button id="quick-expense" class="button button-primary" type="button"><span data-icon="plus"></span>Add expense</button><button id="scan-receipt" class="button button-secondary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Scan receipt</button><input id="receipt-file" type="file" accept="image/*" hidden><button id="open-calculator" class="button button-secondary" type="button" aria-controls="tracker-calculator" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h2m4 0h2M8 15h2m4 0h2M8 19h2m4 0h2"/></svg>Calculator</button><button id="export-backup" class="button button-secondary" type="button"><span data-icon="download"></span>Export backup</button><button id="new-month" class="button button-secondary" type="button"><span data-icon="plus"></span>New month</button></div>
       </header>
       <section id="empty-state" class="empty-state" hidden><span class="brand-mark" aria-hidden="true">r</span><h2>No data loaded</h2><p>Restore a private JSON backup from this dashboard. New entries stay encrypted on this device.</p><button id="empty-import" class="button button-primary" type="button">Restore a backup</button></section>
       <div id="dashboard" hidden>
@@ -1431,6 +1437,7 @@ html.riri-locked body { min-height:100vh; min-height:100dvh; }
           </aside>
         </div>
       </div>
+      <button id="mobile-scan-receipt" class="button button-secondary mobile-scan-receipt" type="button" aria-label="Scan receipt" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Scan</button>
       <button id="mobile-quick-expense" class="button button-primary mobile-quick-expense" type="button" hidden><span data-icon="plus"></span>Add expense</button>
       <footer class="footer-note"><p><span data-icon="lock"></span>Encrypted in this browser. No analytics or data uploads.</p><p>Keep private copies and exported backups somewhere safe.</p></footer>
       </section>

@@ -2064,10 +2064,24 @@
       if (account.editedLocally !== undefined && typeof account.editedLocally !== 'boolean') throw new Error('The credit card edit marker is invalid.');
       if (account.billingCycleEdited !== undefined && typeof account.billingCycleEdited !== 'boolean') throw new Error('The statement date edit marker is invalid.');
       ids.add(account.id);
+      const last4 = validateLast4(account.last4);
       const instalments = validateInstalments(account.instalments);
       const scheduledCharges = validateScheduledCharges(account.scheduledCharges);
-      return {id:account.id, name:account.name.trim(), limit:account.limit, balanceMode:account.balanceMode, balance:account.balance, updatedAt:timestamp(account.updatedAt), editedLocally:account.editedLocally === true, billingCycle:billingCycle(account.billingCycle), billingCycleEdited:account.billingCycleEdited === true, ...(instalments.length ? {instalments} : {}), ...(scheduledCharges.length ? {scheduledCharges} : {})};
+      return {id:account.id, name:account.name.trim(), limit:account.limit, balanceMode:account.balanceMode, balance:account.balance, updatedAt:timestamp(account.updatedAt), editedLocally:account.editedLocally === true, billingCycle:billingCycle(account.billingCycle), billingCycleEdited:account.billingCycleEdited === true, ...(last4.length ? {last4} : {}), ...(instalments.length ? {instalments} : {}), ...(scheduledCharges.length ? {scheduledCharges} : {})};
     });
+  }
+
+  // The last four digits printed on receipts, so a scanned receipt can pick the card.
+  function validateLast4(list) {
+    if (list === null || list === undefined) return [];
+    if (!Array.isArray(list) || list.length > 5 || list.some((value) => typeof value !== 'string' || !/^\d{4}$/.test(value))) throw new Error('Enter each card ending as exactly 4 digits, separated by commas.');
+    return [...new Set(list)];
+  }
+
+  function readLast4(text) {
+    const parts = String(text || '').split(/[\s,;/]+/).map((value) => value.trim()).filter(Boolean);
+    if (parts.some((value) => !/^\d{4}$/.test(value))) throw new Error('Enter each card ending as exactly 4 digits, separated by commas.');
+    return validateLast4(parts);
   }
 
   // An instalment plan is debt already counted in the card's credit used. Each
@@ -2182,7 +2196,8 @@
     for (const account of local) {
       const original = records.get(account.id);
       if (!original) { records.set(account.id, account); continue; }
-      records.set(account.id, {...(account.editedLocally ? account : original), billingCycle:account.billingCycleEdited ? account.billingCycle : original.billingCycle, billingCycleEdited:account.billingCycleEdited || original.billingCycleEdited});
+      const chosen = account.editedLocally ? account : original;
+      records.set(account.id, {...chosen, ...((account.last4 || original.last4) ? {last4:account.last4 || original.last4} : {}), billingCycle:account.billingCycleEdited ? account.billingCycle : original.billingCycle, billingCycleEdited:account.billingCycleEdited || original.billingCycleEdited});
     }
     return validateAccounts([...records.values()]);
   }
@@ -2318,7 +2333,7 @@
     dialog.id = 'credit-card-dialog';
     dialog.className = 'dialog credit-card-dialog';
     dialog.setAttribute('aria-labelledby', 'credit-card-title');
-    dialog.innerHTML = `<form id="credit-card-form" novalidate><div class="dialog-header"><div><h2 id="credit-card-title">Edit card</h2></div><button class="close-button" type="button" data-close-credit aria-label="Close credit card">×</button></div><div class="dialog-body"><div class="field"><label class="field-label" for="credit-card-name">Card name</label><input class="field-input" id="credit-card-name" type="text" maxlength="100" autocomplete="off" required></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-limit">Credit limit · RM</label><input class="field-input" id="credit-card-limit" type="number" min="0" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-mode">Enter</label><select class="field-input" id="credit-card-mode"><option value="available">Available credit</option><option value="used">Credit used</option></select></div><div class="field"><label class="field-label" for="credit-card-balance" id="credit-card-balance-label">Available credit · RM</label><input class="field-input" id="credit-card-balance" type="number" min="-${MAX_AMOUNT}" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-closing-day">Statement cutoff day</label><input class="field-input" id="credit-card-closing-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-due-day">Usual due day · next month</label><input class="field-input" id="credit-card-due-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div></div><p id="credit-card-cycle-help" class="field-help"></p><div id="credit-card-preview" class="credit-preview" aria-live="polite"></div><p class="field-help">Available credit + credit used = credit limit. Blank amounts stay unknown.</p><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Instalments inside Used</span><button class="button button-secondary" type="button" data-credit-instalment-add>Add instalment</button></div><p class="field-help">For plans such as PayLater, EPP or 0% instalments. Used still counts the whole balance; only the coming payment is treated as part of the next bill.</p><div id="credit-card-instalments"></div></section><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Upcoming charges</span><button class="button button-secondary" type="button" data-credit-charge-add>Add charge</button></div><p class="field-help">Charges this card will take on a set date, such as a PayLater instalment billed to this card. Each one is added to Used as a card expense on its date. TNG does not change.</p><div id="credit-card-charges"></div></section><p class="field-help">Used covers all unpaid statements. Purchases after the cutoff go on the next statement.</p><section id="credit-card-align-field" class="field" hidden><label class="item-total-mode"><input id="credit-card-align-balance" type="checkbox"><span>Update the next payment forecast with this balance</span></label><p class="field-help">Review the forecast below before saving. Untick to save the card balance only.</p><div id="credit-card-align-details" hidden><label class="field-label" for="credit-card-align-date">Balance as of</label><input class="field-input" id="credit-card-align-date" type="date" min="2000-01-01" max="2200-12-31"><div id="credit-card-align-preview" class="credit-preview" aria-live="polite"></div></div></section><p id="credit-card-error" class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button class="button button-secondary" type="button" data-close-credit>Cancel</button><button id="save-credit-card" class="button button-primary" type="submit">Save card</button></div></form>`;
+    dialog.innerHTML = `<form id="credit-card-form" novalidate><div class="dialog-header"><div><h2 id="credit-card-title">Edit card</h2></div><button class="close-button" type="button" data-close-credit aria-label="Close credit card">×</button></div><div class="dialog-body"><div class="field"><label class="field-label" for="credit-card-name">Card name</label><input class="field-input" id="credit-card-name" type="text" maxlength="100" autocomplete="off" required></div><div class="field"><label class="field-label" for="credit-card-last4">Card ends in · for receipts</label><input class="field-input" id="credit-card-last4" type="text" inputmode="numeric" maxlength="40" autocomplete="off" placeholder="e.g. 2648"><p class="field-help">Last 4 digits only. Scan receipt uses them to pick this card. Add more with commas.</p></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-limit">Credit limit · RM</label><input class="field-input" id="credit-card-limit" type="number" min="0" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-mode">Enter</label><select class="field-input" id="credit-card-mode"><option value="available">Available credit</option><option value="used">Credit used</option></select></div><div class="field"><label class="field-label" for="credit-card-balance" id="credit-card-balance-label">Available credit · RM</label><input class="field-input" id="credit-card-balance" type="number" min="-${MAX_AMOUNT}" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Not entered"></div></div><div class="form-grid"><div class="field"><label class="field-label" for="credit-card-closing-day">Statement cutoff day</label><input class="field-input" id="credit-card-closing-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div><div class="field"><label class="field-label" for="credit-card-due-day">Usual due day · next month</label><input class="field-input" id="credit-card-due-day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Not entered"></div></div><p id="credit-card-cycle-help" class="field-help"></p><div id="credit-card-preview" class="credit-preview" aria-live="polite"></div><p class="field-help">Available credit + credit used = credit limit. Blank amounts stay unknown.</p><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Instalments inside Used</span><button class="button button-secondary" type="button" data-credit-instalment-add>Add instalment</button></div><p class="field-help">For plans such as PayLater, EPP or 0% instalments. Used still counts the whole balance; only the coming payment is treated as part of the next bill.</p><div id="credit-card-instalments"></div></section><section class="field credit-instalment-editor"><div class="credit-instalment-heading"><span class="field-label">Upcoming charges</span><button class="button button-secondary" type="button" data-credit-charge-add>Add charge</button></div><p class="field-help">Charges this card will take on a set date, such as a PayLater instalment billed to this card. Each one is added to Used as a card expense on its date. TNG does not change.</p><div id="credit-card-charges"></div></section><p class="field-help">Used covers all unpaid statements. Purchases after the cutoff go on the next statement.</p><section id="credit-card-align-field" class="field" hidden><label class="item-total-mode"><input id="credit-card-align-balance" type="checkbox"><span>Update the next payment forecast with this balance</span></label><p class="field-help">Review the forecast below before saving. Untick to save the card balance only.</p><div id="credit-card-align-details" hidden><label class="field-label" for="credit-card-align-date">Balance as of</label><input class="field-input" id="credit-card-align-date" type="date" min="2000-01-01" max="2200-12-31"><div id="credit-card-align-preview" class="credit-preview" aria-live="polite"></div></div></section><p id="credit-card-error" class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button class="button button-secondary" type="button" data-close-credit>Cancel</button><button id="save-credit-card" class="button button-primary" type="submit">Save card</button></div></form>`;
     document.body.append(dialog);
     dialog.querySelectorAll('[data-close-credit]').forEach((button) => button.addEventListener('click', () => { if (!session?.saving) dialog.close(); }));
     dialog.addEventListener('cancel', (event) => { if (session?.saving) event.preventDefault(); });
@@ -2410,6 +2425,7 @@
     session = {options:{...currentView}, account, mode:account?.balanceMode || 'available', saving:false};
     dialog.querySelector('#credit-card-title').textContent = account ? 'Edit card' : 'Add card';
     dialog.querySelector('#credit-card-name').value = account?.name || '';
+    dialog.querySelector('#credit-card-last4').value = (account?.last4 || []).join(', ');
     dialog.querySelector('#credit-card-limit').value = account?.limit === null || !account ? '' : account.limit.toFixed(2);
     dialog.querySelector('#credit-card-mode').value = session.mode;
     dialog.querySelector('#credit-card-balance').value = account?.balance === null || !account ? '' : account.balance.toFixed(2);
@@ -2448,7 +2464,7 @@
     const closingDay = readDay('#credit-card-closing-day'), dueDay = readDay('#credit-card-due-day');
     const dueDayOptions = dueDay === null ? [...(session.account?.billingCycle?.dueDayOptions || [])] : [];
     const cycle = closingDay === null && dueDay === null && !dueDayOptions.length ? null : {closingDay, dueDay, dueDayOptions, dueMonthOffset:1};
-    return {id:session.account?.id || 'draft-card', name:dialog.querySelector('#credit-card-name').value.trim() || 'Card', limit:readAmount('#credit-card-limit', true), balanceMode:session.mode, balance:readAmount('#credit-card-balance', session.mode === 'used'), updatedAt:session.account?.updatedAt || null, editedLocally:session.account?.editedLocally || false, billingCycle:cycle, billingCycleEdited:session.account?.billingCycleEdited || false, instalments:readInstalments(), scheduledCharges:readCharges()};
+    return {id:session.account?.id || 'draft-card', name:dialog.querySelector('#credit-card-name').value.trim() || 'Card', limit:readAmount('#credit-card-limit', true), balanceMode:session.mode, balance:readAmount('#credit-card-balance', session.mode === 'used'), updatedAt:session.account?.updatedAt || null, editedLocally:session.account?.editedLocally || false, billingCycle:cycle, billingCycleEdited:session.account?.billingCycleEdited || false, instalments:readInstalments(), scheduledCharges:readCharges(), last4:readLast4(dialog.querySelector('#credit-card-last4').value)};
   }
 
   function updateLabels() {
@@ -2537,8 +2553,9 @@
         || JSON.stringify(validateInstalments(active.account.instalments)) !== JSON.stringify(validateInstalments(draft.instalments))
         || JSON.stringify(validateScheduledCharges(active.account.scheduledCharges)) !== JSON.stringify(validateScheduledCharges(draft.scheduledCharges));
       const cycleChanged = JSON.stringify(active.account?.billingCycle || null) !== JSON.stringify(draft.billingCycle);
+      const last4Changed = JSON.stringify(active.account?.last4 || []) !== JSON.stringify(draft.last4 || []);
       const wantsAlignment = !dialog.querySelector('#credit-card-align-field').hidden && dialog.querySelector('#credit-card-align-balance').checked;
-      if (!financialChanged && !cycleChanged && !wantsAlignment) { dialog.close(); return; }
+      if (!financialChanged && !cycleChanged && !last4Changed && !wantsAlignment) { dialog.close(); return; }
       draft.id = active.account?.id || `card-${crypto.randomUUID()}`;
       draft.updatedAt = new Date().toISOString();
       draft.editedLocally = active.account?.editedLocally === true || financialChanged;
@@ -2804,7 +2821,7 @@
     }
     // Purchases are always budgeted in their payment-due month.
     for (const record of data.transactions || []) {
-      if (record.deleted || !['expense','card_credit'].includes(record.type) || record.accountId === 'tng' || record.accountId === 'savings' || record.date <= config.asOfDate) continue;
+      if (record.deleted || record.cardAlreadyReflected || !['expense','card_credit'].includes(record.type) || record.accountId === 'tng' || record.accountId === 'savings' || record.date <= config.asOfDate) continue;
       const account = accounts.get(record.accountId);
       if (!account || !validDate(record.date) || !amount(record.amount) || !record.amount) throw new Error('A credit purchase has an invalid date, card, or amount.');
       const cycle = cycleForRecord(account,record);
@@ -3146,7 +3163,7 @@
       if (row.tngAlreadyReflected !== undefined && typeof row.tngAlreadyReflected !== 'boolean') throw new Error('Choose whether TNG already includes this payment.');
       if (row.tngAlreadyReflected === true && !(linkType === 'bill' && billItemId && row.accountId === 'tng' && ['expense','card_payment'].includes(row.type))) throw new Error('An already-reflected TNG payment must be a TNG expense or card payment linked to a monthly bill.');
       if (row.cardAlreadyReflected !== undefined && typeof row.cardAlreadyReflected !== 'boolean') throw new Error('Choose whether the card balance already includes this payment.');
-      if (row.cardAlreadyReflected === true && (row.type !== 'card_payment' || linkType !== 'bill' || !billItemId)) throw new Error('An already-reflected card balance applies only to a card payment linked to its statement bill.');
+      if (row.cardAlreadyReflected === true && !(row.type === 'card_payment' && linkType === 'bill' && billItemId) && !(row.type === 'expense' && !['tng','savings'].includes(row.accountId))) throw new Error('An already-reflected card balance applies only to a card purchase, or a card payment linked to its statement bill.');
       if (row.deleted !== undefined && typeof row.deleted !== 'boolean') throw new Error('The transaction deletion marker is invalid.');
       if (row.editedLocally !== undefined && typeof row.editedLocally !== 'boolean') throw new Error('The transaction edit marker is invalid.');
       identifiers.add(row.id);
@@ -3281,7 +3298,8 @@
     }
     else if (record.accountId === 'savings') addDelta(savingsDeltas, 'savings', -amount);
     else if (record.type === 'card_credit') addDelta(creditDeltas, record.accountId, -amount);
-    else addDelta(creditDeltas, record.accountId, amount);
+    // A purchase entered after the card was matched to the bank is already in that figure.
+    else if (!record.cardAlreadyReflected) addDelta(creditDeltas, record.accountId, amount);
   }
 
   function validateBillingMonth(record, account) {
@@ -3673,7 +3691,7 @@
     dialog = document.createElement('dialog');
     dialog.id = 'transaction-dialog'; dialog.className = 'dialog transaction-dialog';
     dialog.setAttribute('aria-labelledby','transaction-title');
-    dialog.innerHTML = `<form id="transaction-form" novalidate><div class="dialog-header"><div><h2 id="transaction-title">Add transaction</h2></div><button class="close-button" type="button" data-close-transaction aria-label="Close transaction">×</button></div><div class="dialog-body"><div class="form-grid"><div class="field"><label class="field-label" for="transaction-type">Type</label><select id="transaction-type" class="field-input"><option value="expense">Expense</option><option value="income">Income</option><option value="card_payment">Card payment</option><option value="card_credit">Card cashback / refund</option></select></div><div class="field"><label class="field-label" for="transaction-date">Date</label><input id="transaction-date" class="field-input" type="date" required></div><div class="field"><label class="field-label" for="transaction-account">Payment method</label><select id="transaction-account" class="field-input"></select></div><div id="transaction-target-field" class="field"><label class="field-label" for="transaction-target">Pay card</label><select id="transaction-target" class="field-input"></select></div><div class="field transaction-amount-field"><label class="field-label" for="transaction-amount">Amount · RM</label><div class="transaction-amount-inputs"><input id="transaction-amount" class="field-input" type="number" min="0.01" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" required placeholder="Enter amount"><button class="transaction-amount-action" data-transaction-amount-operation="+" type="button" aria-label="Add another amount" title="Add another amount" aria-controls="transaction-amount-calculation" aria-expanded="false">+</button><button class="transaction-amount-action" data-transaction-amount-operation="-" type="button" aria-label="Subtract an amount" title="Subtract an amount" aria-controls="transaction-amount-calculation" aria-expanded="false">−</button></div><div id="transaction-amount-calculation" class="transaction-amount-calculation" hidden><label id="transaction-amount-operand-label" class="field-label" for="transaction-amount-operand">Add · RM</label><div class="transaction-amount-inputs"><input id="transaction-amount-operand" class="field-input" type="number" min="0" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Enter amount" aria-describedby="transaction-amount-calculation-error"><button id="transaction-amount-apply" class="transaction-amount-action" type="button" aria-label="Apply amount calculation" title="Apply calculation">=</button><button id="transaction-amount-cancel" class="transaction-amount-action transaction-amount-cancel" type="button" aria-label="Cancel amount calculation" title="Cancel calculation">×</button></div><p id="transaction-amount-calculation-error" class="form-error" role="alert" hidden></p></div><span id="transaction-amount-result" class="sr-only" role="status" aria-live="polite"></span></div><div id="transaction-category-field" class="field"><label class="field-label" for="transaction-category">Category</label><select id="transaction-category" class="field-input" required></select><div id="transaction-custom-category-field" class="field" hidden><label class="field-label" for="transaction-custom-category">New category</label><input id="transaction-custom-category" class="field-input" type="text" maxlength="60" autocomplete="off" placeholder="Enter category name"><p class="field-help">The category is saved with this transaction.</p></div></div></div><div id="transaction-billing-field" class="field" hidden><label class="field-label" for="transaction-billing-month">Bill month · optional</label><input id="transaction-billing-month" class="field-input" type="month" min="2000-01" max="2200-12" placeholder="Automatic"><p class="field-help">Leave blank for automatic billing. Choose a later month when a purchase posts after the statement closes.</p></div><div id="transaction-link-field" class="field"><label class="field-label" for="transaction-link">Apply to</label><select id="transaction-link" class="field-input"></select><p id="transaction-link-help" class="field-help"></p></div><div id="transaction-tng-reflected-field" class="field" hidden><label class="item-total-mode"><input id="transaction-tng-reflected" type="checkbox"><span>TNG balance already includes this payment</span></label><p id="transaction-tng-reflected-help" class="field-help"></p></div><div id="transaction-card-reflected-field" class="field" hidden><label class="item-total-mode"><input id="transaction-card-reflected" type="checkbox"><span>Card balance already shows this payment</span></label><p id="transaction-card-reflected-help" class="field-help"></p></div><div class="field"><label class="field-label" for="transaction-note">Description / note</label><input id="transaction-note" class="field-input" type="text" maxlength="300" autocomplete="off" placeholder="Optional"></div><p id="transaction-preview" class="dialog-note"></p><p id="transaction-error" class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button id="delete-transaction" class="button button-secondary" type="button">Delete</button><button class="button button-secondary" type="button" data-close-transaction>Cancel</button><button id="save-transaction" class="button button-primary" type="submit">Save transaction</button></div></form>`;
+    dialog.innerHTML = `<form id="transaction-form" novalidate><div class="dialog-header"><div><h2 id="transaction-title">Add transaction</h2></div><button class="close-button" type="button" data-close-transaction aria-label="Close transaction">×</button></div><div class="dialog-body"><div id="transaction-receipt-note" class="receipt-note" role="status" hidden></div><div class="form-grid"><div class="field"><label class="field-label" for="transaction-type">Type</label><select id="transaction-type" class="field-input"><option value="expense">Expense</option><option value="income">Income</option><option value="card_payment">Card payment</option><option value="card_credit">Card cashback / refund</option></select></div><div class="field"><label class="field-label" for="transaction-date">Date</label><input id="transaction-date" class="field-input" type="date" required></div><div class="field"><label class="field-label" for="transaction-account">Payment method</label><select id="transaction-account" class="field-input"></select></div><div id="transaction-target-field" class="field"><label class="field-label" for="transaction-target">Pay card</label><select id="transaction-target" class="field-input"></select></div><div class="field transaction-amount-field"><label class="field-label" for="transaction-amount">Amount · RM</label><div class="transaction-amount-inputs"><input id="transaction-amount" class="field-input" type="number" min="0.01" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" required placeholder="Enter amount"><button class="transaction-amount-action" data-transaction-amount-operation="+" type="button" aria-label="Add another amount" title="Add another amount" aria-controls="transaction-amount-calculation" aria-expanded="false">+</button><button class="transaction-amount-action" data-transaction-amount-operation="-" type="button" aria-label="Subtract an amount" title="Subtract an amount" aria-controls="transaction-amount-calculation" aria-expanded="false">−</button></div><div id="transaction-amount-calculation" class="transaction-amount-calculation" hidden><label id="transaction-amount-operand-label" class="field-label" for="transaction-amount-operand">Add · RM</label><div class="transaction-amount-inputs"><input id="transaction-amount-operand" class="field-input" type="number" min="0" max="${MAX_AMOUNT}" step="0.01" inputmode="decimal" placeholder="Enter amount" aria-describedby="transaction-amount-calculation-error"><button id="transaction-amount-apply" class="transaction-amount-action" type="button" aria-label="Apply amount calculation" title="Apply calculation">=</button><button id="transaction-amount-cancel" class="transaction-amount-action transaction-amount-cancel" type="button" aria-label="Cancel amount calculation" title="Cancel calculation">×</button></div><p id="transaction-amount-calculation-error" class="form-error" role="alert" hidden></p></div><span id="transaction-amount-result" class="sr-only" role="status" aria-live="polite"></span></div><div id="transaction-category-field" class="field"><label class="field-label" for="transaction-category">Category</label><select id="transaction-category" class="field-input" required></select><div id="transaction-custom-category-field" class="field" hidden><label class="field-label" for="transaction-custom-category">New category</label><input id="transaction-custom-category" class="field-input" type="text" maxlength="60" autocomplete="off" placeholder="Enter category name"><p class="field-help">The category is saved with this transaction.</p></div></div></div><div id="transaction-billing-field" class="field" hidden><label class="field-label" for="transaction-billing-month">Bill month · optional</label><input id="transaction-billing-month" class="field-input" type="month" min="2000-01" max="2200-12" placeholder="Automatic"><p class="field-help">Leave blank for automatic billing. Choose a later month when a purchase posts after the statement closes.</p></div><div id="transaction-link-field" class="field"><label class="field-label" for="transaction-link">Apply to</label><select id="transaction-link" class="field-input"></select><p id="transaction-link-help" class="field-help"></p></div><div id="transaction-tng-reflected-field" class="field" hidden><label class="item-total-mode"><input id="transaction-tng-reflected" type="checkbox"><span>TNG balance already includes this payment</span></label><p id="transaction-tng-reflected-help" class="field-help"></p></div><div id="transaction-card-reflected-field" class="field" hidden><label class="item-total-mode"><input id="transaction-card-reflected" type="checkbox"><span id="transaction-card-reflected-label">Card balance already shows this payment</span></label><p id="transaction-card-reflected-help" class="field-help"></p></div><div class="field"><label class="field-label" for="transaction-note">Description / note</label><input id="transaction-note" class="field-input" type="text" maxlength="300" autocomplete="off" placeholder="Optional"></div><p id="transaction-preview" class="dialog-note"></p><p id="transaction-error" class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button id="delete-transaction" class="button button-secondary" type="button">Delete</button><button class="button button-secondary" type="button" data-close-transaction>Cancel</button><button id="save-transaction" class="button button-primary" type="submit">Save transaction</button></div></form>`;
     document.body.append(dialog);
     dialog.querySelectorAll('[data-close-transaction]').forEach((button) => button.addEventListener('click', () => { if (!session?.saving) dialog.close(); }));
     dialog.addEventListener('cancel',(event) => {
@@ -3771,12 +3789,15 @@
     const original = id ? (view.data.transactions || []).find((row) => row.id === id && !row.deleted) : null;
     if (id && !original) return;
     const monthId = original?.monthId || view.monthId;
-    session = {options:{...view}, original, monthId, saving:false, dateEdited:Boolean(original), repeatPurchase:preset?.repeatPurchase === true, amountOperation:null};
+    session = {options:{...view}, original, monthId, saving:false, dateEdited:Boolean(original || preset?.date), repeatPurchase:preset?.repeatPurchase === true, amountOperation:null};
     const today = todayMY(), [year,month] = monthId.split('-').map(Number);
     const last = new Date(Date.UTC(year,month,0)).getUTCDate();
-    dialog.querySelector('#transaction-title').textContent = original ? 'Edit transaction' : preset?.repeatPurchase ? 'Add purchase' : preset?.billName ? `Pay ${preset.billName}` : 'Add transaction';
+    dialog.querySelector('#transaction-title').textContent = original ? 'Edit transaction' : preset?.receipt ? 'Check receipt' : preset?.repeatPurchase ? 'Add purchase' : preset?.billName ? `Pay ${preset.billName}` : 'Add transaction';
+    const receiptNote = dialog.querySelector('#transaction-receipt-note');
+    receiptNote.hidden = !preset?.receiptNotes?.length;
+    receiptNote.innerHTML = (preset?.receiptNotes || []).map((line) => `<p class="${line.warn ? 'receipt-warn' : ''}">${escape(line.text)}</p>`).join('');
     dialog.querySelector('#transaction-type').value = original?.type || type;
-    const date = dialog.querySelector('#transaction-date'); date.min = monthId+'-01'; date.max = monthId+'-'+String(last).padStart(2,'0'); date.value = original?.date || (today.startsWith(monthId) ? today : monthId+'-01');
+    const date = dialog.querySelector('#transaction-date'); date.min = monthId+'-01'; date.max = monthId+'-'+String(last).padStart(2,'0'); date.value = original?.date || (preset?.date && preset.date.startsWith(monthId) ? preset.date : today.startsWith(monthId) ? today : monthId+'-01');
     dialog.querySelector('#transaction-amount').value = original ? original.amount.toFixed(2) : preset?.amount !== undefined ? preset.amount.toFixed(2) : '';
     resetAmountCalculation(); dialog.querySelector('#transaction-amount-result').textContent = '';
     const selectedCategory = original?.category || preset?.category || (type === 'income' ? 'Income' : type === 'card_payment' ? 'Card payment' : type === 'card_credit' ? 'Cashback' : 'Other');
@@ -3787,7 +3808,7 @@
     const presetBill = presetMonth?.billItems?.find((item) => item.id === preset.billItemId);
     const presetTicked = presetBill?.paid === true && !(view.data.transactions || []).some((record) => !record.deleted && record.monthId === presetMonth.id && record.linkType === 'bill' && record.billItemId === presetBill.id);
     dialog.querySelector('#transaction-tng-reflected').checked = original ? original.tngAlreadyReflected === true : presetTicked;
-    dialog.querySelector('#transaction-card-reflected').checked = original ? original.cardAlreadyReflected === true : presetTicked && type === 'card_payment';
+    dialog.querySelector('#transaction-card-reflected').checked = original ? original.cardAlreadyReflected === true : presetTicked && type === 'card_payment' || preset?.cardReflected === true;
     dialog.querySelector('#transaction-note').value = original?.note ?? preset?.note ?? preset?.billName ?? '';
     const categories = Array.isArray(view.data.transactionCategories) ? view.data.transactionCategories : ['Food','Transport','Shopping','Bills','Health','Other'];
     const categoryNames = [...new Set([...categories,...(view.data.transactions || []).map((row) => row.category),selectedCategory,'Other','Income','Bills','Cashback','Refund'].filter((value) => typeof value === 'string' && value.trim() && value.trim().length <= 60).map((value) => value.trim()))];
@@ -3877,9 +3898,13 @@
       && dialog.querySelector('#transaction-link').value.startsWith('bill:');
   }
 
+  function cardPurchase() {
+    return dialog.querySelector('#transaction-type').value === 'expense' && !['tng','savings',''].includes(dialog.querySelector('#transaction-account').value);
+  }
+
   function cardHandlingEligible() {
     return dialog.querySelector('#transaction-type').value === 'card_payment'
-      && dialog.querySelector('#transaction-link').value.startsWith('bill:');
+      && dialog.querySelector('#transaction-link').value.startsWith('bill:') || cardPurchase();
   }
 
   function configureBalanceHandling() {
@@ -3900,7 +3925,11 @@
     if (!existing && !cardEligible && dialog.querySelector('#transaction-type').value !== 'card_payment') cardBox.checked = false;
     dialog.querySelector('#transaction-card-reflected-field').hidden = existing ? !cardReflected : !cardEligible && !cardBox.checked;
     cardBox.disabled = session.saving || Boolean(existing);
-    dialog.querySelector('#transaction-card-reflected-help').textContent = cardReflected
+    const purchase = existing ? existing.type === 'expense' : cardPurchase();
+    dialog.querySelector('#transaction-card-reflected-label').textContent = purchase ? 'Card balance already includes this purchase' : 'Card balance already shows this payment';
+    dialog.querySelector('#transaction-card-reflected-help').textContent = purchase
+      ? (cardReflected ? 'This purchase is recorded as spending without changing the card balance or its bill forecast. This setting is fixed after saving.' : 'Tick when the card’s available credit you entered from your bank already includes this purchase, such as an old receipt. It is recorded as spending, and the card balance stays as entered. This setting is fixed after saving.')
+      : cardReflected
       ? 'This payment is recorded without changing the card balance. Editing or deleting it will not change the card. Its balance setting is fixed after saving.'
       : !cardEligible && cardBox.checked
         ? 'Choose Card payment and its statement bill to use this setting, or untick it.'
@@ -3966,7 +3995,7 @@
     const tngAlreadyReflected = dialog.querySelector('#transaction-tng-reflected').checked;
     if (tngAlreadyReflected && !balanceHandlingEligible()) throw new Error('To keep TNG unchanged, choose a TNG expense or card payment linked to a monthly bill, or untick the balance setting.');
     const cardAlreadyReflected = dialog.querySelector('#transaction-card-reflected').checked;
-    if (cardAlreadyReflected && !cardHandlingEligible()) throw new Error('To keep the card balance unchanged, choose Card payment and its statement bill, or untick the card setting.');
+    if (cardAlreadyReflected && !cardHandlingEligible()) throw new Error('To keep the card balance unchanged, choose a card for this purchase, or Card payment and its statement bill, or untick the card setting.');
     const draft = {id:session.original?.id || 'draft-transaction', monthId:session.monthId, date:dialog.querySelector('#transaction-date').value, type, accountId:dialog.querySelector('#transaction-account').value, amount:cents(Number(raw))/100, category, note:dialog.querySelector('#transaction-note').value, linkType:link.startsWith('bill:') ? 'bill' : link, billItemId:link.startsWith('bill:') ? link.slice(5) : null, targetCardId:type === 'card_payment' ? dialog.querySelector('#transaction-target').value || null : null, updatedAt:new Date().toISOString(), deleted:false, editedLocally:true};
     if (type === 'card_credit' && !(session.options.data.creditAccounts || []).some((card) => card.id === draft.accountId)) throw new Error('Add or choose a credit card first.');
     if (tngAlreadyReflected) draft.tngAlreadyReflected = true;
@@ -4031,10 +4060,10 @@
           ? `Savings will change from ${money(session.options.data.savingsGoal.current)} to ${money(remaining)} when saved.`
           : `${money(draft.amount)} reduces Savings when saved. Savings after payment: ${money(remaining)}.`;
         if (original?.type === 'expense' && original.accountId === 'tng' && !original.tngAlreadyReflected) dialog.querySelector('#transaction-preview').textContent += ` ${money(original.amount)} returns to TNG.`;
-        if (original?.type === 'expense' && !['tng','savings'].includes(original.accountId)) dialog.querySelector('#transaction-preview').textContent += ` ${money(original.amount)} restores credit on ${accountName(session.options.data,original.accountId)}.`;
+        if (original?.type === 'expense' && !['tng','savings'].includes(original.accountId) && !original.cardAlreadyReflected) dialog.querySelector('#transaction-preview').textContent += ` ${money(original.amount)} restores credit on ${accountName(session.options.data,original.accountId)}.`;
         if (draft.linkType === 'bill') dialog.querySelector('#transaction-preview').textContent += ' The linked bill is counted once.';
       } else {
-        dialog.querySelector('#transaction-preview').textContent = draft.type === 'card_payment' && (draft.tngAlreadyReflected || draft.cardAlreadyReflected) ? `${money(draft.amount)} is recorded against this card bill. ${draft.tngAlreadyReflected ? 'TNG stays unchanged' : 'TNG goes down by '+money(draft.amount)}; ${draft.cardAlreadyReflected ? `${accountName(session.options.data,draft.targetCardId)} stays unchanged` : `${accountName(session.options.data,draft.targetCardId)} credit is restored`}.` : draft.tngAlreadyReflected ? `${money(draft.amount)} is recorded against this bill. TNG stays unchanged because its balance already includes this payment.` : draft.type === 'card_payment' ? `${money(draft.amount)} moves from TNG to ${accountName(session.options.data,draft.targetCardId)} when saved.` : draft.type === 'income' ? `${money(draft.amount)} increases TNG when saved.${pendingText}` : `${money(draft.amount)} ${draft.accountId === 'tng' ? 'reduces TNG' : `uses credit on ${account}`} when saved.${draft.linkType === 'bill' ? ' The linked bill is counted once.' : ''}`;
+        dialog.querySelector('#transaction-preview').textContent = draft.type === 'expense' && draft.cardAlreadyReflected ? `${money(draft.amount)} is recorded as spending. ${accountName(session.options.data,draft.accountId)} stays as entered, because its balance already includes this purchase.` : draft.type === 'card_payment' && (draft.tngAlreadyReflected || draft.cardAlreadyReflected) ? `${money(draft.amount)} is recorded against this card bill. ${draft.tngAlreadyReflected ? 'TNG stays unchanged' : 'TNG goes down by '+money(draft.amount)}; ${draft.cardAlreadyReflected ? `${accountName(session.options.data,draft.targetCardId)} stays unchanged` : `${accountName(session.options.data,draft.targetCardId)} credit is restored`}.` : draft.tngAlreadyReflected ? `${money(draft.amount)} is recorded against this bill. TNG stays unchanged because its balance already includes this payment.` : draft.type === 'card_payment' ? `${money(draft.amount)} moves from TNG to ${accountName(session.options.data,draft.targetCardId)} when saved.` : draft.type === 'income' ? `${money(draft.amount)} increases TNG when saved.${pendingText}` : `${money(draft.amount)} ${draft.accountId === 'tng' ? 'reduces TNG' : `uses credit on ${account}`} when saved.${draft.linkType === 'bill' ? ' The linked bill is counted once.' : ''}`;
         if (originalSavings) dialog.querySelector('#transaction-preview').textContent += ` ${money(original.amount)} returns to Savings. Savings after change: ${money(savingsAvailable()/100)}.`;
       }
       if (original?.type === 'card_credit' && (draft.type !== 'card_credit' || draft.accountId !== original.accountId)) dialog.querySelector('#transaction-preview').textContent += ` The previous ${money(original.amount)} card credit on ${accountName(session.options.data,original.accountId)} is reversed.`;
@@ -4097,7 +4126,13 @@
     await submitRecord({...session.original, deleted:true, editedLocally:true, updatedAt:new Date().toISOString()});
   }
 
-  window.RiriTransactions = Object.freeze({render,openEntry,openBillPayment});
+  function openReceipt(view, preset) {
+    if (session || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(view?.monthId || '') || !view.data?.months?.some((month) => month.id === view.monthId) || typeof view.onSave !== 'function') return false;
+    openEditor(null,'expense',view,{...preset, receipt:true});
+    return Boolean(session);
+  }
+
+  window.RiriTransactions = Object.freeze({render,openEntry,openBillPayment,openReceipt});
 })();
 
 (() => {
@@ -7524,6 +7559,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     $('export-backup').disabled = !data;
     $('quick-expense').disabled = !data;
     $('mobile-quick-expense').hidden = !data;
+    if ($('mobile-scan-receipt')) $('mobile-scan-receipt').hidden = !data;
     if (!data) return;
     const month = data.months.find((item) => item.id === selectedId) || data.months[0];
     const planStatus = planStatusForMonth(month.id);
@@ -7531,6 +7567,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const canEnter = !data.transactionStartMonth || month.id >= data.transactionStartMonth;
     $('quick-expense').disabled = !canEnter;
     $('mobile-quick-expense').hidden = !canEnter;
+    if ($('mobile-scan-receipt')) $('mobile-scan-receipt').hidden = !canEnter;
+    if ($('scan-receipt')) $('scan-receipt').disabled = !canEnter;
     ensureSecondaryMonth();
     const showDouble = monthView === 'double' && !!secondaryId && !!window.RiriCompare;
     $('metrics').hidden = showDouble;
@@ -8847,6 +8885,188 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const button = event.target.closest('[data-loan-balance]');
     if (button) editLoanBalance(button.dataset.loanBalance, button.dataset.loanMonth);
   });
+
+  // ---- Scan receipt -------------------------------------------------------
+  // RECEIPT-PARSE-START
+  function parseReceipt(text, cards, today) {
+    const lines = String(text || '').split(/\r?\n/).map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const upper = lines.map((line) => line.toUpperCase());
+    const AMOUNT = /(\d{1,3}(?:,\d{3})+|\d{1,7})\s?([.,])\s?(\d{1,2})(?![\d,])/g;
+    const amountsIn = (line) => [...line.matchAll(AMOUNT)].map((m) => Number(m[1].replace(/,/g, '') + '.' + m[3].padEnd(2, '0'))).filter((value) => value > 0 && value < 100000);
+    const SKIP = /SUB\s*-?\s*TOTAL|TOTAL\s*(QTY|QUANTITY|ITEMS?|DISC|DISCOUNT|SAVINGS?|TAX|GST|SST|POINTS?)|ROUNDING|CHANGE|BALANCE\s*DUE\s*0|TENDER|POINTS/;
+    const TOTAL = /\b(GRAND\s*TOTAL|NETT?\s*TOTAL|TOTAL\s*(AMOUNT|AMT|PAYABLE|DUE|SALES?)?|JUMLAH(\s*BESAR)?|AMOUNT\s*(DUE|PAID|PAYABLE)?|AMT)\b/;
+    let amount = null, amountSource = '';
+    const scored = [];
+    upper.forEach((line, index) => {
+      if (!TOTAL.test(line) || SKIP.test(line)) return;
+      let values = amountsIn(line);
+      if (!values.length && upper[index + 1]) values = amountsIn(upper[index + 1]);
+      if (!values.length) return;
+      const weight = /GRAND\s*TOTAL|NETT?\s*TOTAL|TOTAL\s*(AMOUNT|PAYABLE|DUE)|JUMLAH/.test(line) ? 3 : /\bTOTAL\b/.test(line) ? 2 : 1;
+      scored.push({value:values[values.length - 1], weight, index});
+    });
+    if (scored.length) {
+      scored.sort((a, b) => b.weight - a.weight || b.index - a.index);
+      amount = scored[0].value; amountSource = 'total';
+    } else {
+      const withCurrency = upper.filter((line) => /\b(RM|MYR)\b/.test(line)).flatMap(amountsIn);
+      if (withCurrency.length) { amount = Math.max(...withCurrency); amountSource = 'largest'; }
+    }
+    // Dates: Malaysian receipts print day first.
+    const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    const joined = upper.join('\n');
+    const todayDate = new Date(today + 'T00:00:00Z');
+    const valid = (y, m, d) => {
+      if (y < 100) y += 2000;
+      const date = new Date(Date.UTC(y, m - 1, d));
+      if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+      const gap = (todayDate - date) / 86400000;
+      if (gap < -1 || gap > 400) return null;
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    };
+    let date = null;
+    const patterns = [
+      [/(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})/g, (m) => valid(+m[1], +m[2], +m[3])],
+      [/(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4}|\d{2})(?!\d)/g, (m) => valid(+m[3], +m[2], +m[1])],
+      [/(\d{1,2})\s*[\-\s]?\s*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s*[\-\s,]?\s*(\d{4}|\d{2})(?!\d)/g, (m) => valid(+m[3], MONTHS.indexOf(m[2]) + 1, +m[1])],
+      [/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s+(\d{1,2}),?\s+(\d{4})/g, (m) => valid(+m[3], MONTHS.indexOf(m[1]) + 1, +m[2])]
+    ];
+    for (const [pattern, read] of patterns) {
+      for (const match of joined.matchAll(pattern)) { date = read(match); if (date) break; }
+      if (date) break;
+    }
+    // Card: the last four digits printed after masking characters.
+    const MASK = /[*xX#•·]{2,}|\b[hkdx]{3,}\b/i;
+    const CARDWORD = /VISA|MASTER|CARD|DEBIT|CREDIT|AMEX|UNIONPAY|MYDEBIT/;
+    let card = null, cardDigits = null;
+    for (const account of cards || []) {
+      for (const last4 of account.last4 || []) {
+        const hit = upper.findIndex((line) => new RegExp(`(^|[^\\d])${last4}\\s*$`).test(line) && (MASK.test(line) || CARDWORD.test(line) || CARDWORD.test(upper[upper.indexOf(line) - 1] || '')));
+        if (hit >= 0) { card = account.id; cardDigits = last4; break; }
+      }
+      if (card) break;
+    }
+    if (!card) {
+      const masked = upper.map((line) => line.match(/(?:[*xX#•·]{2,}|\b[HKDX]{3,}\b)[^\d]*(\d{4})\s*$/)).find(Boolean);
+      if (masked) cardDigits = masked[1];
+    }
+    // Merchant: first line that reads like a shop name.
+    const NOT_NAME = /BANK|RECEIPT|INVOICE|TAX|WELCOME|THANK|SALE\b|MERCHANT|CUSTOMER|COPY|DUPLICATE|TERMINAL|BATCH|APPROV|^\W*$|SDN\s*BHD\s*$|GHL|IPAY|RAZER|PAYNET/;
+    let merchant = '';
+    for (const line of lines.slice(0, 8)) {
+      const letters = line.replace(/[^A-Za-z]/g, '');
+      if (letters.length < 4) continue;
+      const caps = line.replace(/[^A-Z]/g, '').length / letters.length;
+      if (caps < 0.75 || NOT_NAME.test(line.toUpperCase())) continue;
+      if (letters.length / line.replace(/\s/g, '').length < 0.6) continue;
+      merchant = line.toUpperCase().replace(/^[^A-Z0-9]+/, '').replace(/[^A-Z0-9)]+$/, '').replace(/\s{2,}/g, ' ')
+        .toLowerCase().replace(/(^|[\s\-(&\/])([a-z])/g, (all, gap, letter) => gap + letter.toUpperCase());
+      break;
+    }
+    const CATEGORY = [
+      [/PETRON|SHELL|CALTEX|PETRONAS|\bBHP\b|MOTOR|AUTO|TYRE|TIRE|SERVICE CENT|PARKING|TOLL|CAR WASH|WORKSHOP/, 'Car'],
+      [/BEAUTY|SALON|SPA\b|HERBALINE|NAIL|FACIAL|HAIR|BARBER/, 'Self care'],
+      [/WATSON|GUARDIAN|CARING|PHARMA|FARMASI|CLINIC|KLINIK|HOSPITAL|DENTAL|BIG PHARMACY/, 'Health'],
+      [/MCDONALD|\bMCD\b|KFC|STARBUCKS|COFFEE|CBTL|BEAN|CAFE|RESTORAN|RESTAURANT|BURGER|PIZZA|NASI|MAMAK|TEALIVE|ZUS|BAKERY|DOMINO|SUSHI|BUBBLE|BOBA/, 'Food'],
+      [/7-?ELEVEN|99 SPEED|SPEEDMART|MYDIN|AEON|LOTUS|TESCO|GIANT|JAYA GROCER|VILLAGE GROCER|MR\.? DIY|KK SUPER|FAMILYMART|LAWSON|ECONSAVE|NSK/, 'Food'],
+      [/UNIQLO|H&M|ZARA|PADINI|COTTON ON|BOUTIQUE|FASHION|TEXTILE/, 'Clothes']
+    ];
+    const head = upper.slice(0, 10).join(' ');
+    const category = (CATEGORY.find(([pattern]) => pattern.test(head)) || [null, null])[1];
+    return {amount, amountSource, date, card, cardDigits, merchant, category};
+  }
+  // RECEIPT-PARSE-END
+
+  const OCR_BASE = new URL('./ocr/', location.href).href;
+  let ocrLoading = null, scanBusy = false;
+  function loadOcr() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!ocrLoading) ocrLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = OCR_BASE + 'tesseract.min.js';
+      script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error('The receipt reader did not start.'));
+      script.onerror = () => { ocrLoading = null; script.remove(); reject(new Error('The receipt reader could not be downloaded. Check your connection and try again.')); };
+      document.head.append(script);
+    });
+    return ocrLoading;
+  }
+
+  async function receiptCanvas(file) {
+    const bitmap = await createImageBitmap(file, {imageOrientation:'from-image'});
+    const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext('2d');
+    context.filter = 'grayscale(1) contrast(1.25)';
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    return canvas;
+  }
+
+  async function readReceipt(file) {
+    const Tesseract = await loadOcr();
+    const worker = await Tesseract.createWorker('eng', 1, {workerPath:OCR_BASE + 'worker.min.js', corePath:OCR_BASE, langPath:OCR_BASE + 'lang', workerBlobURL:false, gzip:true});
+    try { const result = await worker.recognize(await receiptCanvas(file)); return result.data.text || ''; }
+    finally { await worker.terminate().catch(() => {}); }
+  }
+
+  function receiptPreset(parsed) {
+    const today = dailyToday();
+    const cards = data.creditAccounts || [];
+    const notes = [{text:'Filled in from your receipt. Check the amount, date and card before saving. The photo is not kept.'}];
+    let monthId = selectedId, date = parsed.date;
+    if (date) {
+      const month = date.slice(0, 7);
+      if (data.months.some((item) => item.id === month) && !(data.transactionStartMonth && month < data.transactionStartMonth)) monthId = month;
+      else { notes.push({warn:true, text:`The receipt date ${shortDate(date)}/${date.slice(0, 4)} is not in a riri month, so the date below is a placeholder. Change it if needed.`}); date = null; }
+    } else notes.push({warn:true, text:'Could not read the date. Please set it.'});
+    if (parsed.amount === null) notes.push({warn:true, text:'Could not read the total. Please enter the amount.'});
+    else if (parsed.amountSource !== 'total') notes.push({warn:true, text:'No TOTAL line found, so this is the largest amount on the receipt. Please check it.'});
+    let accountId = 'tng', cardReflected = false;
+    if (parsed.card) {
+      accountId = parsed.card;
+      const card = cards.find((item) => item.id === parsed.card);
+      notes.push({text:`Card ending ${parsed.cardDigits} → ${card?.name || 'card'}.`});
+      const matched = card?.updatedAt ? card.updatedAt.slice(0, 10) : null;
+      if (matched && parsed.date && matched > parsed.date) { cardReflected = true; notes.push({warn:true, text:`${card.name}'s balance was updated on ${shortDate(matched)}, after this purchase, so “Card balance already includes this purchase” is ticked and its available credit stays the same. Untick it if you haven't updated the card from your bank since this purchase.`}); }
+    } else if (parsed.cardDigits) notes.push({warn:true, text:`Card ending ${parsed.cardDigits} is not set up in riri. Choose the card, or add the digits in Edit card.`});
+    else notes.push({text:'No card digits found, so it is set to TNG. Change it if you paid by card.'});
+    if (parsed.amount !== null) {
+      const near = (data.transactions || []).filter((row) => !row.deleted && Math.abs(cents(row.amount) - cents(parsed.amount)) === 0 && (!parsed.date || Math.abs(new Date(row.date) - new Date(parsed.date)) <= 3 * 86400000));
+      for (const row of near.slice(0, 2)) notes.push({warn:true, text:`Possible duplicate: ${money(row.amount)} “${row.note || row.category || 'expense'}” on ${shortDate(row.date)} is already in riri.`});
+    }
+    const categories = new Set([...(data.transactionCategories || []), 'Other', 'Self care', 'Home']);
+    return {monthId, preset:{amount:parsed.amount ?? undefined, date:date || undefined, accountId, category:parsed.category && categories.has(parsed.category) ? parsed.category : undefined, note:parsed.merchant || '', receiptNotes:notes, cardReflected}};
+  }
+
+  async function scanReceiptFile(file) {
+    if (!file || scanBusy || !data) return;
+    scanBusy = true;
+    const buttons = [$('scan-receipt'), $('mobile-scan-receipt')];
+    buttons.forEach((button) => { if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); } });
+    notify(window.Tesseract ? 'Reading the receipt…' : 'Reading the receipt… The first scan downloads the reader (about 8 MB).');
+    try {
+      const text = await readReceipt(file);
+      const {monthId, preset} = receiptPreset(parseReceipt(text, data.creditAccounts || [], dailyToday()));
+      if (document.querySelector('dialog[open]')) { notify('Close the open form, then scan again.'); return; }
+      const opened = window.RiriTransactions?.openReceipt({container:$('transactions-panel'), data, monthId, onSave:saveTransaction, notify}, preset);
+      if (!opened) notify('The receipt was read, but the expense form could not open. Try Add expense instead.');
+    } catch (error) {
+      notify(error?.message || 'The receipt could not be read. Try a clearer, flatter photo.');
+    } finally {
+      scanBusy = false;
+      buttons.forEach((button) => { if (button) { button.disabled = false; button.removeAttribute('aria-busy'); } });
+    }
+  }
+
+  function scanReceipt() {
+    if (!data || scanBusy || editSession || document.querySelector('dialog[open]')) return;
+    const input = $('receipt-file'); input.value = ''; input.click();
+  }
+  $('scan-receipt')?.addEventListener('click', scanReceipt);
+  $('mobile-scan-receipt')?.addEventListener('click', scanReceipt);
+  $('receipt-file')?.addEventListener('change', (event) => scanReceiptFile(event.target.files?.[0]));
+  window.RiriReceipt = Object.freeze({parse:parseReceipt});
 
   function openQuickAddFromLink() {
     const parameters = new URLSearchParams(location.search);

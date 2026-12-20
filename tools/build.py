@@ -8,6 +8,7 @@ The key file holds the existing 32-byte access key (base64url, as it appears
 after "#key=" in the private link). The key, the data file and any decoded
 figures must stay outside this repository; this script refuses paths inside it.
 """
+import shutil
 import argparse, base64, json, os, re, secrets, sys
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -84,7 +85,10 @@ def build(data_path: Path, key: bytes, out: Path, envelope_page: Path = None) ->
     out.write_text(page, encoding='utf-8')
     # Home-screen files (manifest, icons) are public and hold no figures.
     for static in sorted((ROOT / 'src/static').glob('*')):
-        (out.parent / static.name).write_bytes(static.read_bytes())
+        if static.is_dir():
+            shutil.copytree(static, out.parent / static.name, dirs_exist_ok=True)
+        else:
+            (out.parent / static.name).write_bytes(static.read_bytes())
     print(f'Wrote {out} ({len(page):,} bytes); data encrypted ({len(plain):,} bytes plain).')
 
 
