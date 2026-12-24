@@ -1471,7 +1471,7 @@
       if (current.length > 1 || current.some((entry) => isCredit(entry.row))) {
         note(plan, 'review', `Review duplicate or conflicting ${plan.name} bills in ${monthId}.`); continue;
       }
-      let number = null;
+      let number = null, ahead = false;
       if (plan.kind === 'instalment') {
         number = plan.completedBase + 1;
         let blocked = false;
@@ -1483,6 +1483,9 @@
           const previous = matches[0];
           if (!previous || previous.month === monthId) break;
           if (previous.month < monthId && !isCredit(previous.row) && rowPaid(dataset, previous.month, previous.row)) { number++; continue; }
+          // An earlier month already lists this payment but it is not paid yet: show the next one as expected,
+          // so future months carry the real commitments. It becomes a normal bill once the earlier one is paid.
+          if (previous.month < monthId && !isCredit(previous.row) && previous.row.billPlanId === plan.id) { number++; ahead = true; continue; }
           note(plan, 'waiting', `Payment ${number} for ${plan.name} must be completed before the next instalment.`, {instalmentNumber:number, referenceMonth:previous.month}); blocked = true; break;
         }
         if (blocked) {
@@ -1543,6 +1546,7 @@
       row.instalmentNumber = number;
       row.planGenerated = adopting ? false : existing?.planGenerated ?? true;
       row.planManual = existing?.planManual === true || adopting && expected === null;
+      if (ahead) row.planExpected = true; else delete row.planExpected;
       if (linkedPayments(dataset, monthId, row.id) > cents(row.amount)) { note(plan, 'review', `Recorded payments exceed the planned amount for ${plan.name} in ${monthId}.`); continue; }
       items.push(row); reserved.add(planNameKey(plan.name));
     }
@@ -6858,7 +6862,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
           if (item.instalmentNumber !== null && (!Number.isInteger(item.instalmentNumber) || item.instalmentNumber < 1 || item.instalmentNumber > 1200)) throw new Error('The instalment number is invalid.');
           result.instalmentNumber = item.instalmentNumber;
         }
-        for (const field of ['planGenerated','planManual']) {
+        for (const field of ['planGenerated','planManual','planExpected']) {
           if (item[field] !== undefined) {
             if (typeof item[field] !== 'boolean') throw new Error('The bill plan edit marker is invalid.');
             result[field] = item[field];
@@ -7493,7 +7497,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
         const label = item.site.trim() ? item.site : 'Unlabelled bill';
         const recorded = (month.billPayments || []).filter((payment) => payment.billItemId === item.id).reduce((sum,payment) => sum + cents(payment.amount),0);
         const canRecord = month.id >= (data.transactionStartMonth || '2026-11') && item.amount > 0 && recorded < cents(item.amount);
-        return `<tr class="bill-row ${item.paid === true ? 'is-paid' : 'is-pending'}" data-bill-row="${escape(item.id)}"><td><button class="bill-value-button bill-date-button" data-bill-edit="${escape(item.id)}" data-bill-field="date" type="button" aria-label="Edit due date for ${escape(label)}${item.dueDate ? ', '+item.dueDate : ', not recorded'}">${dueLabel(item)}</button></td><td><button class="bill-name-button" data-bill-edit="${escape(item.id)}" type="button">${escape(label)}</button>${loanLineHTML(month, item)}${item.creditAccountId ? `<button class="bill-record-payment" data-card-statement="${escape(item.creditAccountId)}" data-card-statement-month="${escape(month.id)}" type="button" title="${item.creditStatementDate ? 'Confirmed statement ' + escape(item.creditStatementDate) : 'Confirm the bank statement amount'}">Statement</button>` : ''}</td><td class="bill-amount"><button class="bill-value-button" data-bill-edit="${escape(item.id)}" data-bill-field="amount" type="button" aria-label="Edit amount for ${escape(label)}">${money(item.amount)}</button></td><td><div class="bill-payment-controls"><label class="bill-paid-control"><input type="checkbox" data-bill-paid="${escape(item.id)}"${item.paid === true ? ' checked' : ''}${billSaving || recorded ? ' disabled' : ''}${recorded ? ' title="Edit recorded payments in Transactions to change status"' : ''} aria-label="Mark ${escape(label)} paid"${item.paid === null ? ' aria-describedby="bill-unknown-note"' : ''}><span class="sr-only">${item.paid === true ? 'Paid' : item.paid === false ? 'Unpaid' : 'Not recorded'}</span></label>${canRecord ? `<button class="bill-record-payment" data-record-bill-payment="${escape(item.id)}" type="button" aria-label="Record payment for ${escape(label)}" title="Record payment">Record</button>` : ''}</div>${item.paid === null ? '<span class="bill-status-unconfirmed">Not recorded</span>' : ''}</td></tr>`;
+        return `<tr class="bill-row ${item.paid === true ? 'is-paid' : 'is-pending'}" data-bill-row="${escape(item.id)}"><td><button class="bill-value-button bill-date-button" data-bill-edit="${escape(item.id)}" data-bill-field="date" type="button" aria-label="Edit due date for ${escape(label)}${item.dueDate ? ', '+item.dueDate : ', not recorded'}">${dueLabel(item)}</button></td><td><button class="bill-name-button" data-bill-edit="${escape(item.id)}" type="button">${escape(label)}</button>${expectedTag(item) + loanLineHTML(month, item)}${item.creditAccountId ? `<button class="bill-record-payment" data-card-statement="${escape(item.creditAccountId)}" data-card-statement-month="${escape(month.id)}" type="button" title="${item.creditStatementDate ? 'Confirmed statement ' + escape(item.creditStatementDate) : 'Confirm the bank statement amount'}">Statement</button>` : ''}</td><td class="bill-amount"><button class="bill-value-button" data-bill-edit="${escape(item.id)}" data-bill-field="amount" type="button" aria-label="Edit amount for ${escape(label)}">${money(item.amount)}</button></td><td><div class="bill-payment-controls"><label class="bill-paid-control"><input type="checkbox" data-bill-paid="${escape(item.id)}"${item.paid === true ? ' checked' : ''}${billSaving || recorded ? ' disabled' : ''}${recorded ? ' title="Edit recorded payments in Transactions to change status"' : ''} aria-label="Mark ${escape(label)} paid"${item.paid === null ? ' aria-describedby="bill-unknown-note"' : ''}><span class="sr-only">${item.paid === true ? 'Paid' : item.paid === false ? 'Unpaid' : 'Not recorded'}</span></label>${canRecord ? `<button class="bill-record-payment" data-record-bill-payment="${escape(item.id)}" type="button" aria-label="Record payment for ${escape(label)}" title="Record payment">Record</button>` : ''}</div>${item.paid === null ? '<span class="bill-status-unconfirmed">Not recorded</span>' : ''}</td></tr>`;
       }).join('')}</tbody></table></div>
       ${!visible.length ? `<p class="bills-empty">${items.length ? 'All listed bills are paid.' : 'No bills listed yet. Add a bill to track its due date and payment.'}</p>` : ''}
       <p class="bills-ledger-help">Tick changes status only. Record adds a payment transaction.</p>
@@ -8139,7 +8143,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const cardFields = group.field === 'bills' ? `<div class="bill-credit-context"><label class="field-label">Credit card<select class="field-input item-credit-select"><option value="">Not a credit-card bill</option>${cardOptions}</select></label>${card ? `<p>Limit ${money(linkedValue.limit)} · Available ${money(linkedValue.available)} · Used ${money(linkedValue.used)}${linkedValue.instalmentHeld ? ` · Excluding future instalments ${money(linkedValue.statementUsed)}` : ''}</p><button class="button button-secondary" type="button" data-use-card-balance="${escape(card.id)}">Use as bill amount</button>` : ''}</div>` : '';
     const forecastFields = group.field === 'bills' && item.creditForecast !== undefined ? `<label class="item-total-mode"><input class="item-credit-forecast" type="checkbox"${item.creditForecast ? ' checked' : ''} data-forecast-base="${item.creditForecastBase ?? 0}" data-forecast-reference="${escape(item.creditForecastBaselineId || data.creditBilling?.baselineId || '')}" data-balance-as-of="${escape(item.creditBalanceAsOf || '')}" data-statement-date="${escape(item.creditStatementDate || '')}"><span>Calculate from card purchases in this statement cycle</span></label>` : '';
     const planFields = group.field === 'bills' && item.billPlanId ? `<label class="item-total-mode"><input class="item-plan-automatic" type="checkbox"${item.planManual ? '' : ' checked'}><span>Use scheduled amount</span></label>` : '';
-    const planMetadata = group.field === 'bills' && item.billPlanId ? ` data-bill-plan-id="${escape(item.billPlanId)}" data-instalment-number="${item.instalmentNumber ?? ''}" data-plan-generated="${item.planGenerated === true}" data-plan-manual="${item.planManual === true}"` : '';
+    const planMetadata = group.field === 'bills' && item.billPlanId ? ` data-bill-plan-id="${escape(item.billPlanId)}" data-instalment-number="${item.instalmentNumber ?? ''}" data-plan-expected="${item.planExpected === true}" data-plan-generated="${item.planGenerated === true}" data-plan-manual="${item.planManual === true}"` : '';
     const billFields = group.field === 'bills' ? `<label><span class="field-label">Due date</span><input class="field-input item-due-input" type="date" min="2000-01-01" max="2200-12-31" value="${escape(item.dueDate || '')}" aria-label="Due date for ${escape(item.site.trim() ? item.site : group.emptyLabel)}"></label><label class="item-paid-label"><span class="field-label">Payment</span><select class="field-input item-paid-input" aria-label="Payment status for ${escape(item.site.trim() ? item.site : group.emptyLabel)}"><option value="unknown"${item.paid === null || item.paid === undefined ? ' selected' : ''}>Not recorded</option><option value="unpaid"${item.paid === false ? ' selected' : ''}>Unpaid</option><option value="paid"${item.paid === true ? ' selected' : ''}>Paid</option></select></label>` : '';
     return `<div class="item-editor-row${group.field === 'bills' ? ' bill-editor-row' : ' claim-editor-row'}" data-item-id="${escape(item.id)}"${planMetadata}${group.field === 'bills' ? ` data-credit-link-explicit="${Object.hasOwn(item, 'creditAccountId') ? 'true' : 'false'}"` : ''}${group.field === 'claims' && item.siteClaim ? ` data-site-claim="${escape(JSON.stringify(item.siteClaim))}"` : ''}${group.field === 'claims' ? ` data-received-existing="${item.received ? 'true' : 'false'}" data-received-at="${escape(item.receivedAt || '')}"` : ''}><label for="${nameId}"><span class="field-label">${group.singular === 'site' ? 'Site name' : 'Bill name'}</span><input id="${nameId}" class="field-input item-name-input" type="text" maxlength="200" value="${escape(item.site)}" placeholder="${group.emptyLabel}" autocomplete="off"></label><label for="${amountId}"><span class="field-label">Amount · RM</span><input id="${amountId}" class="field-input item-amount-input" type="number" step="0.01" min="-999999999" max="999999999" inputmode="decimal" required value="${item.amount.toFixed(2)}"${group.field === 'claims' && item.siteClaim ? ' readonly' : ''} aria-label="Amount for ${escape(item.site.trim() ? item.site : group.emptyLabel)} in RM"></label>${billFields}${claimFields}${cardFields}${forecastFields}${planFields}<button class="item-remove-button icon-button" data-remove-item type="button" aria-label="Remove ${group.singular}">${icon('close')}</button></div>`;
   }
@@ -8176,6 +8180,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
           item.instalmentNumber = row.dataset.instalmentNumber ? Number(row.dataset.instalmentNumber) : null;
           item.planGenerated = row.dataset.planGenerated === 'true';
           item.planManual = !row.querySelector('.item-plan-automatic').checked;
+          if (row.dataset.planExpected === 'true' && !item.planManual) item.planExpected = true;
         }
       }
       return item;
@@ -8882,7 +8887,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     finally { billSaving = false; render(); }
   }
   // The two-month view is drawn by its own module; it shows the same line.
-  window.RiriLoanLine = (month, item) => { try { return data ? loanLineHTML(month, item) : ''; } catch { return ''; } };
+  function expectedTag(item) { return item.planExpected === true && item.paid !== true ? '<span class="bill-expected" title="Shown early so this month has its real commitments. It becomes a normal bill once the previous payment is ticked Paid.">Expected</span>' : ''; }
+  window.RiriLoanLine = (month, item) => { try { return data ? expectedTag(item) + loanLineHTML(month, item) : ''; } catch { return ''; } };
   document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-loan-balance]');
     if (button) editLoanBalance(button.dataset.loanBalance, button.dataset.loanMonth);
