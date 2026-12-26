@@ -937,6 +937,8 @@
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const MAX_PLAIN = 6 * 1024 * 1024;
 
+  const escapeText = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
   function problem(code) {
     const error = new Error(code);
     error.code = code;
@@ -966,10 +968,10 @@
     const dialog = document.createElement('dialog');
     dialog.className = 'dialog riri-cloud-sync-dialog';
     dialog.setAttribute('aria-labelledby', prefix+'-title');
-    dialog.innerHTML = `<div class="dialog-header"><div><h2 id="${prefix}-title">Private sync</h2><p>Keep the same figures on your devices.</p></div><button class="close-button" type="button" data-sync-close aria-label="Close sync">×</button></div><div class="dialog-body"><div data-sync-login><form data-sync-email-form><label class="field-label" for="${prefix}-email">Email</label><input class="field-input" id="${prefix}-email" type="email" autocomplete="email" maxlength="254" required data-sync-email><label class="field-label" for="${prefix}-password">Password</label><input class="field-input" id="${prefix}-password" type="password" autocomplete="current-password" maxlength="1024" required data-sync-password><button class="button button-primary" type="submit" data-sync-sign-in>Sign in</button></form></div><div data-sync-account hidden><p class="field-help">Signed in as <span data-sync-account-email></span></p><p data-sync-detail role="status" aria-live="polite"></p><div data-sync-choice hidden><p data-sync-choice-text></p><div class="riri-cloud-choice-actions"><button class="button button-primary" type="button" data-sync-use-cloud>Use cloud figures</button><button class="button button-secondary" type="button" data-sync-use-device>Use this device’s figures</button></div></div><div class="riri-cloud-account-actions"><button class="button button-secondary" type="button" data-sync-check>Sync now</button><button class="button button-secondary" type="button" data-sync-sign-out>Sign out</button></div></div><p class="form-error" data-sync-error role="alert" hidden></p><details data-sync-setup hidden><summary>Database setup</summary><p class="field-help">Project owner: paste this setup into your Supabase SQL Editor and run it once. Your figures and private access key are not included.</p><button class="button button-secondary" type="button" data-sync-copy-sql>Copy setup SQL</button><textarea class="field-input riri-cloud-sql" readonly spellcheck="false" aria-label="Database setup SQL" data-sync-sql></textarea><p class="field-help" data-sync-sql-note role="status"></p><p class="field-help">Enable email and password sign-in, create your own confirmed user and disable new-user signup. Use that user’s email and password here.</p></details></div>`;
+    dialog.innerHTML = `<div class="dialog-header"><div><h2 id="${prefix}-title">Private sync</h2><p>Keep the same figures on your devices.</p></div><button class="close-button" type="button" data-sync-close aria-label="Close sync">×</button></div><div class="dialog-body"><div data-sync-login><form data-sync-email-form><label class="field-label" for="${prefix}-email">Email</label><input class="field-input" id="${prefix}-email" type="email" autocomplete="email" maxlength="254" required data-sync-email><label class="field-label" for="${prefix}-password">Password</label><input class="field-input" id="${prefix}-password" type="password" autocomplete="current-password" maxlength="1024" required data-sync-password><button class="button button-primary" type="submit" data-sync-sign-in>Sign in</button></form></div><div data-sync-account hidden><p class="field-help">Signed in as <span data-sync-account-email></span></p><p data-sync-detail role="status" aria-live="polite"></p><div data-sync-choice hidden><p data-sync-choice-text></p><div data-sync-merge hidden><div data-sync-merge-list></div><button class="button button-primary" type="button" data-sync-merge-apply>Combine</button></div><div class="riri-cloud-choice-actions" data-sync-basic-actions><button class="button button-primary" type="button" data-sync-use-cloud>Use cloud figures</button></div><details class="riri-cloud-more" data-sync-more><summary>More options</summary><p class="field-help" data-sync-device-warning></p><button class="button button-secondary" type="button" data-sync-use-device>Use this device’s figures</button></details></div><div class="riri-cloud-account-actions"><button class="button button-secondary" type="button" data-sync-check>Sync now</button><button class="button button-secondary" type="button" data-sync-sign-out>Sign out</button></div></div><p class="form-error" data-sync-error role="alert" hidden></p><details data-sync-setup hidden><summary>Database setup</summary><p class="field-help">Project owner: paste this setup into your Supabase SQL Editor and run it once. Your figures and private access key are not included.</p><button class="button button-secondary" type="button" data-sync-copy-sql>Copy setup SQL</button><textarea class="field-input riri-cloud-sql" readonly spellcheck="false" aria-label="Database setup SQL" data-sync-sql></textarea><p class="field-help" data-sync-sql-note role="status"></p><p class="field-help">Enable email and password sign-in, create your own confirmed user and disable new-user signup. Use that user’s email and password here.</p></details></div>`;
     document.body.append(dialog);
     const style = document.createElement('style');
-    style.textContent = '.riri-cloud-sync-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.riri-cloud-status{color:var(--muted,#a7b1be);font-size:11px;overflow-wrap:anywhere}.riri-cloud-sync-dialog [hidden]{display:none!important}.riri-cloud-sync-dialog .dialog-body{overflow-wrap:anywhere}.riri-cloud-sync-dialog form{display:grid;gap:10px;margin-bottom:16px}.riri-cloud-choice-actions,.riri-cloud-account-actions{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}.riri-cloud-sync-dialog .button{min-height:44px;max-width:100%;white-space:normal}.riri-cloud-sync-dialog details{margin-top:20px}.riri-cloud-sync-dialog summary{cursor:pointer;font-size:12px}.riri-cloud-sql{display:block;min-height:140px;margin:12px 0;font-family:monospace;font-size:11px;resize:vertical}@media(max-width:480px){.riri-cloud-sync-dialog .field-input{font-size:16px}.riri-cloud-choice-actions .button{flex:1 1 100%}}';
+    style.textContent = '.riri-cloud-merge-item{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line,#2a2f39);border-radius:10px}.riri-cloud-merge-item legend{padding:0 4px;font-size:12px;color:var(--muted,#a7b1be)}.riri-cloud-merge-item label{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:13px}.riri-cloud-more{margin-top:10px}.riri-cloud-more summary{cursor:pointer;font-size:12px;color:var(--muted,#a7b1be)}.riri-cloud-sync-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.riri-cloud-status{color:var(--muted,#a7b1be);font-size:11px;overflow-wrap:anywhere}.riri-cloud-sync-dialog [hidden]{display:none!important}.riri-cloud-sync-dialog .dialog-body{overflow-wrap:anywhere}.riri-cloud-sync-dialog form{display:grid;gap:10px;margin-bottom:16px}.riri-cloud-choice-actions,.riri-cloud-account-actions{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}.riri-cloud-sync-dialog .button{min-height:44px;max-width:100%;white-space:normal}.riri-cloud-sync-dialog details{margin-top:20px}.riri-cloud-sync-dialog summary{cursor:pointer;font-size:12px}.riri-cloud-sql{display:block;min-height:140px;margin:12px 0;font-family:monospace;font-size:11px;resize:vertical}@media(max-width:480px){.riri-cloud-sync-dialog .field-input{font-size:16px}.riri-cloud-choice-actions .button{flex:1 1 100%}}';
     document.head.append(style);
     const $ = (selector) => dialog.querySelector(selector);
 
@@ -1007,6 +1009,25 @@
       if (!alive || !session.signedIn || session.user?.id !== id) throw problem('cancelled');
     }
 
+    // The last copy both sides agreed on, kept encrypted so changes made on two devices can be combined.
+    const baseKey = (id) => stateKey(id) + ':base';
+    async function saveBase(id, plain, plainHash) {
+      try {
+        const payload = await options.encrypt(plain);
+        localStorage.setItem(baseKey(id), JSON.stringify({version:1, hash:plainHash, payload}));
+      } catch { try { localStorage.removeItem(baseKey(id)); } catch { /* Combining falls back to a choice. */ } }
+    }
+    async function readBase(id) {
+      try {
+        const stored = localStorage.getItem(baseKey(id));
+        if (!stored) return null;
+        const parsed = JSON.parse(stored);
+        if (parsed.version !== 1 || !metadata || parsed.hash !== metadata.lastSyncedHash) return null;
+        const plain = await options.decrypt(parsed.payload);
+        return typeof plain === 'string' && await hash(plain) === parsed.hash ? plain : null;
+      } catch { return null; }
+    }
+
     function recordSynced(id, revision, lastSyncedHash) {
       assertUser(id);
       metadata = {revision,lastSyncedHash};
@@ -1034,13 +1055,25 @@
         document.dispatchEvent(new CustomEvent('riri-sync-state', {detail:window.__ririSyncState}));
       } catch { /* The warning banner is optional. */ }
       $('[data-sync-choice]').hidden = !choice;
+      const merging = choice?.kind === 'merge';
+      $('[data-sync-merge]').hidden = !merging;
+      $('[data-sync-basic-actions]').hidden = merging;
+      if (merging && $('[data-sync-merge-list]').dataset.revision !== String(choice.row.revision)) {
+        $('[data-sync-merge-list]').dataset.revision = String(choice.row.revision);
+        $('[data-sync-merge-list]').innerHTML = choice.conflicts.map((item, index) => `<fieldset class="riri-cloud-merge-item"><legend>${escapeText(item.label)}</legend><label><input type="radio" name="merge-${index}" value="remote" checked> Cloud: <strong>${escapeText(item.remote)}</strong></label><label><input type="radio" name="merge-${index}" value="local"> This device: <strong>${escapeText(item.local)}</strong></label></fieldset>`).join('');
+      }
       $('[data-sync-use-cloud]').hidden = choice?.kind === 'empty';
+      $('[data-sync-more]').hidden = !choice;
+      $('[data-sync-more]').open = choice?.kind === 'empty' || choice?.kind === 'initial' && !metadata;
+      $('[data-sync-device-warning]').textContent = choice?.kind === 'empty' ? '' : 'This replaces the cloud copy with this device’s copy. Anything saved from your other devices since they last matched will be removed. Only use it if this device has your latest figures.';
       $('[data-sync-choice-text]').textContent = choice?.kind === 'empty'
         ? 'No shared figures have been saved yet. Start on the laptop containing your latest numbers, then use this device’s figures.'
         : choice?.kind === 'recovery'
           ? 'The saved copy on this device could not be read. Restore the cloud figures before making this device the shared copy.'
+        : choice?.kind === 'merge'
+          ? 'Both devices changed the same item. Pick the right figure for each, then tap Combine. Everything else is kept from both devices.'
         : choice?.kind === 'conflict'
-          ? 'Both copies have changed. Choose which complete copy to keep. The displaced copy will be retained as an encrypted recovery copy on this device.'
+          ? 'This device and the cloud both have changes that could not be combined automatically. Use cloud figures unless this device has your latest numbers. The other copy is kept as an encrypted recovery copy here.'
           : 'Choose the starting copy for this device. Use cloud figures on your phone after uploading the latest figures from your laptop.';
       $('[data-sync-use-device]').textContent = choice?.kind === 'empty' ? 'Use this device’s figures' : 'Keep this device’s figures';
       $('[data-sync-error]').hidden = !errorText;
@@ -1112,6 +1145,7 @@
       const row = await transport.save(payload,expectedRevision);
       assertUser(id);
       recordSynced(id,row.revision,savedHash);
+      await saveBase(id,canonical,savedHash);
       choice = null;
       pending = currentPlain() !== canonical;
       message = pending ? 'Saved here · more changes waiting' : 'Synced'; errorText = '';
@@ -1134,6 +1168,7 @@
       if (generation !== expectedGeneration || currentPlain() !== canonical) throw problem('editing');
       const syncedHash = await hash(canonical);
       recordSynced(id,row.revision,syncedHash);
+      await saveBase(id,canonical,syncedHash);
       choice = null; pending = currentPlain() !== canonical; errorText = '';
       message = pending ? 'Saved here · more changes waiting' : 'Synced';
     }
@@ -1152,6 +1187,7 @@
         errorText = 'Local saved copy could not be read. Restore the cloud copy before syncing.';
         return;
       }
+      if (choice?.kind === 'merge') { if (row && row.revision === choice.row.revision) return; choice = null; }
       if (choice) { choice.row = row; choice.kind = row ? choice.kind === 'empty' ? 'initial' : choice.kind : 'empty'; return; }
       if (!row || !metadata || activeUser !== id || readOwner() !== id || row.revision < metadata.revision) { offer(row); return; }
       connected = true;
@@ -1160,7 +1196,8 @@
         try { await publish(plain,metadata.revision,id); }
         catch (error) {
           if (error.code !== 'conflict') throw error;
-          const latest = await transport.load(); assertUser(id); offer(latest,'conflict');
+          const latest = await transport.load(); assertUser(id);
+          if (!(await combine(latest,id))) offer(latest,'conflict');
         }
         return;
       }
@@ -1170,9 +1207,48 @@
       assertUser(id);
       if (generation !== expectedGeneration || currentPlain() !== plain) { pending = true; return; }
       if (await hash(remotePlain) === localHash) {
-        recordSynced(id,row.revision,localHash); pending = false; message = 'Synced'; errorText = ''; return;
+        recordSynced(id,row.revision,localHash); await saveBase(id,plain,localHash); pending = false; message = 'Synced'; errorText = ''; return;
       }
-      offer(row,'conflict');
+      if (!(await combine(row,id))) offer(row,'conflict');
+    }
+
+    async function combine(row, id, resolutions = null) {
+      if (!options.merge || !row) return false;
+      const basePlain = await readBase(id); assertUser(id);
+      if (!basePlain) return false;
+      const localPlain = currentPlain(), expectedGeneration = generation;
+      const remotePlain = await decryptRow(row); assertUser(id);
+      let result;
+      try { result = options.merge(basePlain, localPlain, remotePlain, resolutions || {}); } catch { return false; }
+      if (!result || typeof result.plain !== 'string') return false;
+      if (result.conflicts.length && !resolutions) {
+        choice = {row, kind:'merge', conflicts:result.conflicts};
+        connected = false; message = 'Sync needs your choice'; errorText = ''; render(); return true;
+      }
+      const context = guard(id, localPlain, expectedGeneration);
+      if (!context.canCommit()) throw problem('editing');
+      await options.preserveLocal(localPlain,{kind:'local',revision:metadata?.revision || null}); assertUser(id);
+      if (!context.canCommit()) throw problem('editing');
+      const applied = await options.applyRemote(result.plain, context); assertUser(id);
+      const canonical = typeof applied === 'string' ? applied : currentPlain();
+      try { await publish(canonical, row.revision, id); }
+      catch (error) { if (error.code === 'conflict') { offer(await transport.load(),'conflict'); return true; } throw error; }
+      choice = null;
+      message = result.summary ? `Combined · ${result.summary}` : 'Synced';
+      return true;
+    }
+
+    async function applyMergeChoice() {
+      const id = session.user?.id;
+      if (!id || choice?.kind !== 'merge') return;
+      const resolutions = {};
+      for (const input of dialog.querySelectorAll('[data-sync-merge-list] input[type=radio]:checked')) {
+        const item = choice.conflicts[Number(input.name.slice(6))];
+        if (item) resolutions[item.path] = input.value;
+      }
+      const row = await transport.load(); assertUser(id);
+      if (!row || row.revision !== choice.row.revision) { choice = null; await check(); return; }
+      if (!(await combine(row, id, resolutions))) offer(row,'conflict');
     }
 
     async function initialiseUser() {
@@ -1264,6 +1340,7 @@
     $('[data-sync-check]').addEventListener('click',() => { if (!jobs) enqueue(check); });
     $('[data-sync-use-device]').addEventListener('click',() => { if (!jobs) enqueue(chooseDevice); });
     $('[data-sync-use-cloud]').addEventListener('click',() => { if (!jobs) enqueue(chooseCloud); });
+    $('[data-sync-merge-apply]').addEventListener('click',() => { if (!jobs) enqueue(applyMergeChoice); });
     $('[data-sync-sign-out]').addEventListener('click',() => {
       if (jobs) return;
       enqueue(async () => {
@@ -9092,7 +9169,73 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
   ready.then(() => { postScheduledCharges(); openQuickAddFromLink(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) postScheduledCharges(); });
   setInterval(postScheduledCharges, 1800000);
-  window.RiriAppSync = Object.freeze({getPlain:getCommittedPlain, canApplyRemote, applyRemote, prepareUpload, ready, applyStatementCorrection, applyWorkImport, isLocalReadable:() => !localDataReadFailed && !window.RIRI_STORAGE?.cacheReadFailed});
+  // ---- Combine changes made on two devices, using the copy both last agreed on.
+  // MERGE-START
+  function mergeCopies(basePlain, localPlain, remotePlain, resolutions = {}) {
+    const base = JSON.parse(basePlain), local = JSON.parse(localPlain), remote = JSON.parse(remotePlain);
+    // Running totals that both devices may move: combine their changes instead of choosing one.
+    const ADDITIVE = new Set(['openingBalance','bills','claims','beforePay','afterPay','withSavings','balance']);
+    const TOP_REMOTE = new Set(['syncSnapshot','version','source']);
+    const FIELD = {amount:'amount', dueDate:'due date', paid:'paid', site:'name', note:'note', date:'date', category:'category', accountId:'account', limit:'limit', received:'received', name:'name'};
+    const conflicts = [];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const keyOf = (item) => !isObj(item) ? null
+      : typeof item.id === 'string' || typeof item.id === 'number' ? 'id:' + item.id
+      : typeof item.month === 'string' && 'amount' in item ? 'm:' + item.month
+      : item.transactionId && item.billItemId ? 'p:' + item.transactionId + '|' + item.billItemId : null;
+    const labelOf = (item) => !isObj(item) ? '' : item.name && item.year ? `${item.name} ${item.year}` : String(item.site || item.name || item.note || item.label || item.month || '');
+    const show = (v) => v === undefined ? '(removed)' : typeof v === 'number' ? 'RM ' + v.toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})
+      : typeof v === 'boolean' ? (v ? 'yes' : 'no') : isObj(v) ? [labelOf(v), typeof v.amount === 'number' ? show(v.amount) : ''].filter(Boolean).join(' ') || '(changed)'
+      : Array.isArray(v) ? `${v.length} items` : String(v);
+    function pick(path, label, l, r) {
+      if (resolutions[path] === 'local') return l;
+      if (resolutions[path] === 'remote') return r;
+      conflicts.push({path, label:label || 'An item', local:show(l), remote:show(r)});
+      return r;
+    }
+    function merge(path, label, b, l, r, field) {
+      if (same(l, r)) return l;
+      if (same(l, b)) return r;
+      if (same(r, b)) return l;
+      if (Array.isArray(l) && Array.isArray(r) && (b === undefined || Array.isArray(b))) return mergeList(path, label, b || [], l, r, field);
+      if (isObj(l) && isObj(r) && (b === undefined || isObj(b))) {
+        const out = {}, bb = b || {};
+        for (const key of new Set([...Object.keys(r), ...Object.keys(l)])) {
+          const value = path === '' && TOP_REMOTE.has(key) ? r[key] : merge(path + '.' + key, label, bb[key], l[key], r[key], key);
+          if (value !== undefined) out[key] = value;
+        }
+        return out;
+      }
+      if (typeof l === 'number' && typeof r === 'number' && typeof b === 'number' && ADDITIVE.has(field)) return Math.round((r + l - b) * 100) / 100;
+      return pick(path, label + (FIELD[field] ? ' · ' + FIELD[field] : ''), l, r);
+    }
+    function mergeList(path, label, b, l, r, field) {
+      if ([b, l, r].some((list) => list.some((item) => keyOf(item) === null))) return pick(path, label + (field ? ' · ' + field : ''), l, r);
+      const B = new Map(b.map((x) => [keyOf(x), x])), L = new Map(l.map((x) => [keyOf(x), x])), R = new Map(r.map((x) => [keyOf(x), x]));
+      const out = [];
+      for (const key of [...r.map(keyOf), ...l.map(keyOf).filter((k) => !R.has(k))]) {
+        const bi = B.get(key), li = L.get(key), ri = R.get(key), at = `${path}[${key}]`;
+        const name = [label, labelOf(li || ri || bi)].filter(Boolean).join(' › ');
+        let value;
+        if (li !== undefined && ri !== undefined) value = merge(at, name, bi, li, ri, '');
+        else if (li !== undefined) value = bi === undefined ? li : same(li, bi) ? undefined : pick(at, name, li, undefined);
+        else value = bi === undefined ? ri : same(ri, bi) ? undefined : pick(at, name, undefined, ri);
+        if (value !== undefined) out.push(value);
+      }
+      return out;
+    }
+    const merged = merge('', '', base, local, remote, '');
+    const checked = validateData(merged);
+    const ids = (copy) => new Set((copy.transactions || []).filter((t) => !t.deleted).map((t) => t.id));
+    const baseIds = ids(base), remoteIds = ids(remote);
+    const added = [...ids(local)].filter((id) => !baseIds.has(id) && !remoteIds.has(id)).length;
+    const summary = added ? `${added} ${added === 1 ? 'entry' : 'entries'} from this device added` : 'changes from both devices kept';
+    return {plain:JSON.stringify(checked), conflicts, summary};
+  }
+  // MERGE-END
+
+  window.RiriAppSync = Object.freeze({mergeCopies, getPlain:getCommittedPlain, canApplyRemote, applyRemote, prepareUpload, ready, applyStatementCorrection, applyWorkImport, isLocalReadable:() => !localDataReadFailed && !window.RIRI_STORAGE?.cacheReadFailed});
   workspaceController = window.RiriWorkspace?.mount({
     canSwitch:() => !window.RiriWorkUI?.isEditing?.() && !billSaving && !editSession && !pendingMonth && !persistBusy && !remoteApplying && !newMonthSaving && !document.querySelector('dialog[open]'),
     onWork:renderWork,

@@ -159,6 +159,7 @@
       applyRemote:(plain, context) => window.RiriAppSync.applyRemote(plain, context),
       prepareUpload:(plain, context) => window.RiriAppSync.prepareUpload(plain, context),
       preserveLocal:preserveRecovery,
+      merge:(basePlain, localPlain, remotePlain, resolutions) => window.RiriAppSync.mergeCopies(basePlain, localPlain, remotePlain, resolutions),
       isLocalReadable:() => !cacheReadFailed && window.RiriAppSync.isLocalReadable()
     });
     window.RIRI_CLOUD = cloudSync;
