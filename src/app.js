@@ -2937,6 +2937,31 @@
       const targetKey = key(monthId,account.id), target = targets.get(targetKey) || {monthId,accountId:account.id,base:0,charges:0};
       target.charges += cents(record.amount) * (record.type === 'card_credit' ? -1 : 1); targets.set(targetKey,target);
     }
+    // Charges a card will take later (scheduled charges not yet posted, and
+    // instalments billed through the statement) belong in the bill they will
+    // land on. A scheduled charge becomes a purchase on its date, so only
+    // unposted ones are counted here.
+    const addFuture = (account,monthId,value) => {
+      if (monthId < config.startMonth || !months.has(monthId)) return;
+      const targetKey = key(monthId,account.id), target = targets.get(targetKey) || {monthId,accountId:account.id,base:0,charges:0};
+      target.charges += value; targets.set(targetKey,target);
+    };
+    for (const account of accounts.values()) {
+      for (const charge of account.scheduledCharges || []) {
+        if (charge.posted || !validDate(charge.date) || charge.date <= config.asOfDate || !amount(charge.amount)) continue;
+        const cycle = cycleForRecord(account,{date:charge.date});
+        if (!cycle?.dueDates?.length || !validDate(cycle.dueDates[0])) continue;
+        addFuture(account,cycle.dueDates[0].slice(0,7),cents(charge.amount));
+      }
+      for (const plan of account.instalments || []) {
+        if (plan.billing !== 'statement' || !amount(plan.monthly) || !Number.isSafeInteger(plan.remaining) || plan.remaining < 1 || !MONTH.test(plan.nextDueMonth || '')) continue;
+        let [year,month] = plan.nextDueMonth.split('-').map(Number);
+        for (let index = 0; index < Math.min(plan.remaining,600); index++) {
+          addFuture(account,`${year}-${String(month).padStart(2,'0')}`,cents(plan.monthly));
+          if (++month > 12) { month = 1; year++; }
+        }
+      }
+    }
 
     const plannedDeltas = new Map();
     const canApply = (month,row,desired) => {
