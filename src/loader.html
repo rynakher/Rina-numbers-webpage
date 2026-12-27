@@ -433,6 +433,19 @@
 
   function openFragment() {
     const parameters = new URLSearchParams(location.hash.slice(1));
+    // Sync sign-in link from email: keep only the refresh token, in the same
+    // place the sync module restores its session from, then clear the address.
+    const linkRefresh = parameters.get('refresh_token');
+    if (linkRefresh !== null || parameters.has('error_description')) {
+      try {
+        if (linkRefresh && /^[A-Za-z0-9_.-]{8,16384}$/.test(linkRefresh)) {
+          const syncURL = JSON.parse(document.getElementById('riri-sync-config').textContent).url;
+          localStorage.setItem(`riri-cloud-session-v1:${new URL(syncURL).hostname}`, JSON.stringify({version:1, refreshToken:linkRefresh}));
+        }
+      } catch {}
+      history.replaceState(null, '', location.pathname + location.search);
+      return;
+    }
     const fragmentKey = parameters.get('key');
     const correctionToken = parameters.get('correction');
     const workImportToken = parameters.get('workImport');
