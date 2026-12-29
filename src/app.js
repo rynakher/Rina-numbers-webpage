@@ -8382,7 +8382,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const index = data.months.findIndex((month) => month.id === targetId);
     if (index < 0) return;
     const month = data.months[index], previous = data.months[index - 1];
-    editSession = {snapshot:clone(data), month:clone(month), index, previous:consecutive(previous, month) ? clone(previous) : null, manualOpening:month.openingBalance, manualOpeningEdited:false, walletOnly:options.balanceOnly === true, itemManualAmounts:{claims:month.claims,bills:month.bills}, dirty:false, committed:false, saving:false};
+    editSession = {snapshot:clone(data), month:clone(month), index, previous:consecutive(previous, month) ? clone(previous) : null, manualOpening:month.openingBalance, manualOpeningEdited:false, walletOnly:options.balanceOnly === true, walletEarly:options.balanceOnly === true ? (walletNow(month)?.early || 0) : 0, itemManualAmounts:{claims:month.claims,bills:month.bills}, dirty:false, committed:false, saving:false};
     $('edit-month-form').reset();
     $('edit-month-dialog').classList.toggle('balance-only-mode',editSession.walletOnly);
     $('save-edit-month').textContent = editSession.walletOnly ? 'Save balance' : 'Save month';
@@ -8392,6 +8392,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     $('edit-linked').checked = month.linked;
     $('edit-linked').disabled = !editSession.previous;
     $('edit-link-help').textContent = editSession.previous ? `Previous after-pay total: ${money(editSession.previous.afterPay)} (${editSession.previous.name} ${editSession.previous.year}). Received claims are added to that balance. Turn off carry forward to edit TNG directly.` : 'There is no preceding month in this tracker. Enter the TNG balance directly.';
+    if (editSession.walletEarly) $('edit-link-help').textContent += ` Enter what your TNG app shows now: ${money(Math.abs(editSession.walletEarly))} ${editSession.walletEarly < 0 ? 'already paid early for next month' : 'received for next month'} is taken into account.`;
     $('edit-error').hidden = true;
     updateEditOpening();
     previewEditMonth();
@@ -8413,12 +8414,14 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const linked = $('edit-linked').checked && !!editSession.previous;
     $('edit-openingBalance').readOnly = linked && !editSession.walletOnly;
     const value = linked ? carriedOpening(editSession.previous, editSession.month) : editSession.manualOpening;
-    $('edit-openingBalance').value = value === null ? '' : value.toFixed(2);
+    $('edit-openingBalance').value = value === null ? '' : ((cents(value) + cents(editSession.walletEarly)) / 100).toFixed(2);
   }
 
   function prepareEditPreview() {
     const original = editSession.month;
     const fields = Object.fromEntries(EDIT_FIELDS.map((field) => [field, parseEditAmount(field)]));
+    // In the TNG box the wallet figure includes payments made early for next month.
+    if (editSession.walletEarly && fields.openingBalance !== null) fields.openingBalance = (cents(fields.openingBalance) - cents(editSession.walletEarly)) / 100;
     const groupStates = Object.values(ITEM_GROUPS).map((group) => [group, readItemEditor('edit',group)]);
     for (const [group, state] of groupStates) if (state.mode === 'items') fields[group.field] = itemSum(state.items);
     const linked = $('edit-linked').checked && !!editSession.previous;
@@ -8461,9 +8464,9 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
         if (row?.querySelector('.item-credit-forecast')?.checked || row?.querySelector('.item-plan-automatic')?.checked) row.querySelector('.item-amount-input').value = item.amount.toFixed(2);
       }
       $('edit-bills').value = preview.draft.bills === null ? '' : preview.draft.bills.toFixed(2);
-      if (!editSession.manualOpeningEdited || $('edit-linked').checked) $('edit-openingBalance').value = preview.draft.openingBalance === null ? '' : preview.draft.openingBalance.toFixed(2);
+      if (!editSession.manualOpeningEdited || $('edit-linked').checked) $('edit-openingBalance').value = preview.draft.openingBalance === null ? '' : ((cents(preview.draft.openingBalance) + cents(editSession.walletEarly)) / 100).toFixed(2);
       $('edit-error').hidden = true;
-      $('edit-month-preview').innerHTML = [['TNG balance',preview.draft.openingBalance],['Side income',sideIncome(preview.draft)],['After pay',preview.draft.afterPay]].map(([label, value]) => `<div class="edit-preview-row"><span>${label}</span><strong>${money(value)}</strong></div>`).join('');
+      $('edit-month-preview').innerHTML = [['TNG balance',preview.draft.openingBalance === null ? null : (cents(preview.draft.openingBalance) + cents(editSession.walletEarly)) / 100],['Side income',sideIncome(preview.draft)],['After pay',preview.draft.afterPay]].map(([label, value]) => `<div class="edit-preview-row"><span>${label}</span><strong>${money(value)}</strong></div>`).join('');
       $('edit-preview-note').textContent = preview.affected.length ? `${preview.affected.length} following linked ${preview.affected.length === 1 ? 'month updates' : 'months update'} with this change. Unlinked months stay unchanged.` : 'No following month changes with these amounts.';
       $('edit-warning').hidden = !preview.cashChanged;
       $('preview-banner').hidden = !preview.dirty;
@@ -8710,7 +8713,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
       if (forecast) forecast.checked = false;
     }
     if (event.target.id === 'edit-openingBalance' && !event.target.readOnly) {
-      try { editSession.manualOpening = parseEditAmount('openingBalance'); editSession.manualOpeningEdited = true; if (editSession.walletOnly) $('edit-linked').checked = editSession.manualOpening === editSession.month.openingBalance && editSession.month.linked; } catch { /* Keep the last valid manual value while the input is incomplete. */ }
+      try { const typed = parseEditAmount('openingBalance'); editSession.manualOpening = typed === null ? null : (cents(typed) - cents(editSession.walletEarly)) / 100; editSession.manualOpeningEdited = true; if (editSession.walletOnly) $('edit-linked').checked = editSession.manualOpening === editSession.month.openingBalance && editSession.month.linked; } catch { /* Keep the last valid manual value while the input is incomplete. */ }
     }
     for (const group of Object.values(ITEM_GROUPS)) if (event.target.id === `edit-${group.field}` && !event.target.readOnly) {
       try { editSession.itemManualAmounts[group.field] = parseMoneyInput(event.target); } catch { /* Preserve the last valid manual total while typing. */ }
