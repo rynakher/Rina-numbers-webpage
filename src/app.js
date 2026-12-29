@@ -7722,7 +7722,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const index = data.months.findIndex((item) => item.id === month.id);
     $('previous-month').disabled = index === 0;
     $('next-month').disabled = index === data.months.length - 1;
-    $('tng-balance-card').innerHTML = `<span class="wallet-balance-label"><span class="wallet-balance-name">${icon('wallet')}TNG balance</span><span class="wallet-balance-edit">${icon('sliders')}Edit</span></span><span class="wallet-balance-value">${moneyHTML(month.openingBalance)}</span><span class="wallet-balance-hint">${escape(month.name)} ${month.year}</span>`;
+    const tngWallet = walletNow(month), tngShown = tngWallet ? tngWallet.balance : month.openingBalance;
+    $('tng-balance-card').innerHTML = `<span class="wallet-balance-label"><span class="wallet-balance-name">${icon('wallet')}TNG balance</span><span class="wallet-balance-edit">${icon('sliders')}Edit</span></span><span class="wallet-balance-value">${moneyHTML(tngShown)}</span><span class="wallet-balance-hint">${escape(month.name)} ${month.year}${tngWallet && tngWallet.early ? ` · includes ${money(Math.abs(tngWallet.early))} ${tngWallet.early < 0 ? 'paid early for next month' : 'received for next month'}` : ''}</span>`;
     $('tng-balance-card').setAttribute('aria-label',`Edit TNG balance for ${month.name} ${month.year}: ${money(month.openingBalance)}`);
     const metrics = [
       {key:'sideIncome', label:'+ Side income', icon:'income', footnote:'Pending income'},
@@ -8781,8 +8782,36 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     return null;
   }
 
-  // TNG now, less every unpaid bill (card bills included, since TNG pays them)
-  // that falls due before the next payday. Overdue bills count too.
+  // TNG movements dated in this month but booked to a later month (a bill for
+  // next month paid early, a card bill paid after payday). The month's TNG
+  // figure does not include them, but the real wallet already does.
+  function earlyTngDelta(month) {
+    const end = `${month.id}-${String(new Date(Date.UTC(Number(month.id.slice(0, 4)), Number(month.id.slice(5, 7)), 0)).getUTCDate()).padStart(2,'0')}`;
+    let delta = 0;
+    for (const record of data.transactions || []) {
+      if (record.deleted || record.monthId <= month.id || !record.date || record.date > end || record.tngAlreadyReflected) continue;
+      if (record.type === 'income' && record.accountId === 'tng') delta += cents(record.amount);
+      else if ((record.type === 'expense' || record.type === 'card_payment') && record.accountId === 'tng') delta -= cents(record.amount);
+    }
+    return delta / 100;
+  }
+
+  function walletNow(month) {
+    if (!month || month.openingBalance === null || month.id !== dailyToday().slice(0, 7)) return null;
+    const early = earlyTngDelta(month);
+    return {early, balance:(cents(month.openingBalance) + cents(early)) / 100};
+  }
+
+  // Salary already paid this month but not yet moved to TNG (still in the bank).
+  function salaryInBank(month, today) {
+    const pending = pendingPayslip(month);
+    if (pending === null || pending === undefined || pending <= 0) return 0;
+    return paydayIn(month.id, paydaySetting().day) <= today ? pending : 0;
+  }
+
+  // TNG now, plus salary already paid into the bank, less every unpaid bill
+  // (card bills included, since TNG pays them) that falls due before the next
+  // payday. Overdue bills count too.
   function safeToSpend() {
     const today = dailyToday(), month = data.months.find((item) => item.id === today.slice(0, 7));
     if (!month || month.openingBalance === null) return null;
@@ -8804,7 +8833,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
       }
     }
     rows.sort((a, b) => (a.due || '').localeCompare(b.due || ''));
-    return {today, until, payday, tng:month.openingBalance, bills:total / 100, safe:(cents(month.openingBalance) - total) / 100, rows, missing};
+    const wallet = walletNow(month), tng = wallet ? wallet.balance : month.openingBalance, bank = salaryInBank(month, today);
+    return {today, until, payday, tng, bank, bills:total / 100, safe:(cents(tng) + cents(bank) - total) / 100, rows, missing};
   }
 
   // Likely double counts across last, this and next month. Read-only hints.
@@ -8895,7 +8925,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     try { checks = dailyChecks(); } catch { checks = {active:[], dismissed:0}; }
     panel.hidden = false;
     const paydayText = safe ? `${shortDate(safe.until)} (${safe.payday.day}th, or the Friday before if it’s a weekend)` : '';
-    const safeHTML = safe ? `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><strong class="daily-amount${safe.safe < 0 ? ' is-negative' : ''}">${money(safe.safe)}</strong><span class="daily-sub">TNG ${money(safe.tng)} − ${money(safe.bills)} bills due before ${shortDate(safe.until)}${safe.missing ? ` · ${safe.missing} bill${safe.missing === 1 ? '' : 's'} without an amount not counted` : ''}</span>
+    const safeHTML = safe ? `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><strong class="daily-amount${safe.safe < 0 ? ' is-negative' : ''}">${money(safe.safe)}</strong><span class="daily-sub">TNG ${money(safe.tng)}${safe.bank > 0 ? ` + ${money(safe.bank)} salary in bank` : ''} − ${money(safe.bills)} bills due before ${shortDate(safe.until)}${safe.missing ? ` · ${safe.missing} bill${safe.missing === 1 ? '' : 's'} without an amount not counted` : ''}</span>
       <details class="daily-details"><summary>Bills counted · payday ${escape(paydayText)}</summary>${safe.rows.length ? `<ul class="daily-list">${safe.rows.map((row) => `<li><span>${escape(shortDate(row.due))} · ${escape(row.name)}${row.overdue ? ' · overdue' : ''}</span><span>${money(row.amount)}</span></li>`).join('')}</ul>` : '<p class="daily-sub">No unpaid bills before payday.</p>'}
       <label class="daily-payday">Salary day of month<input class="field-input" type="number" min="1" max="31" step="1" inputmode="numeric" value="${safe.payday.day}" data-daily-payday></label><p class="daily-sub">Saved in this browser only. Card bills count because you pay them from TNG.</p></details></div>`
       : `<div class="daily-safe"><span class="daily-label">Safe to spend until payday</span><span class="daily-sub">Add this month’s TNG balance to see it.</span></div>`;
