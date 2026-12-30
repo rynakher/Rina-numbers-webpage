@@ -6911,7 +6911,19 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
   const pendingNeon = (month) => window.RiriLedger?.pendingNeon ? window.RiriLedger.pendingNeon(month) : month.neon;
   const pendingPayslip = (month) => window.RiriLedger ? window.RiriLedger.pendingPayslip(month) : month.payslip;
   const pendingClaims = (month) => month.claims === null ? null : (cents(month.claims) - cents(receivedClaims(month))) / 100;
-  const carriedOpening = (previous, month) => previous.afterPay === null ? null : (cents(previous.afterPay) + cents(receivedClaims(month))) / 100;
+  // TNG movements booked to this month (including bills paid early, before
+  // the month starts) are already part of its TNG balance, so the carried
+  // figure includes them too.
+  function monthWalletDelta(dataset, monthId) {
+    let delta = 0;
+    for (const record of dataset?.transactions || []) {
+      if (record.deleted || record.monthId !== monthId) continue;
+      if (record.type === 'income') delta += cents(record.amount);
+      else if ((record.type === 'card_payment' || record.accountId === 'tng') && !record.tngAlreadyReflected) delta -= cents(record.amount);
+    }
+    return delta;
+  }
+  const carriedOpening = (previous, month, dataset = data) => previous.afterPay === null ? null : (cents(previous.afterPay) + cents(receivedClaims(month)) + monthWalletDelta(dataset, month.id)) / 100;
 
   function validateReceivedClaims(month) {
     if (!(month.claimItems || []).some((item) => item.received)) return;
@@ -7109,7 +7121,7 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     const changed = [];
     for (let index = startIndex + 1; index < dataset.months.length; index++) {
       const previous = dataset.months[index - 1], month = dataset.months[index];
-      const opening = carriedOpening(previous, month);
+      const opening = carriedOpening(previous, month, dataset);
       if (!month.linked || !consecutive(previous, month) || month.openingBalance === opening) break;
       month.openingBalance = opening;
       recalculateCash(month);
@@ -7250,8 +7262,8 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
     for (let index = 0; index < merged.months.length; index++) {
       const month = merged.months[index], previous = merged.months[index - 1];
       if (!overrides.has(month.id)) continue;
-      if (month.linked && consecutive(previous, month) && month.openingBalance !== carriedOpening(previous, month)) {
-        month.openingBalance = carriedOpening(previous, month);
+      if (month.linked && consecutive(previous, month) && month.openingBalance !== carriedOpening(previous, month, merged)) {
+        month.openingBalance = carriedOpening(previous, month, merged);
         recalculateCash(month);
       }
       propagateLinkedMonths(merged, index);
