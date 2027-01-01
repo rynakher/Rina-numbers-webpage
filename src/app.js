@@ -7163,10 +7163,15 @@ window.RiriWorkUI=Object.freeze({render,showSection:section=>active?.showSection
       }
       const expected = recalculateCash({...month});
       if (month.beforePay !== expected.beforePay || month.afterPay !== expected.afterPay) changed.add(month.id);
+      const position = result.data.months.indexOf(month), previous = result.data.months[position - 1];
+      if (month.linked && previous && consecutive(previous, month) && month.openingBalance !== carriedOpening(previous, month, result.data)) changed.add(month.id);
     }
     for (let index = 0; index < result.data.months.length; index++) {
       if (!changed.has(result.data.months[index].id)) continue;
       recalculateCash(result.data.months[index]);
+      // A linked month's own TNG movements (e.g. a bill paid from it) change
+      // its carried opening too, not only the months after it.
+      if (index > 0) propagateLinkedMonths(result.data, index - 1);
       propagateLinkedMonths(result.data, index);
     }
     result.changedMonths = [...changed];
